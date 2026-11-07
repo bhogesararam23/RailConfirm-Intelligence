@@ -2998,3 +2998,52 @@ Delivered Milestone ADR-0050: hardened the 15-gate prospective lifecycle rehears
 
 ### Open items
 - Pilot collection remains prospective and unauthorized: no real participant data has been collected or approved, and draft consent notices require qualified legal counsel review. The workbench provides the operational tool to govern that pilot once authorized.
+
+
+## 2026-11-08 — Operator Security, Privacy and Data Integrity Hardening (ADR-0051)
+
+### Scope
+Audited the ADR-0050 operator workbench for destructive, privacy-leaking or dishonest behaviour under repeated requests, malformed local data, concurrent mutations and corrupt files, then fixed the defects found. The dependency order followed was: existing-state audit, workspace and run isolation, privacy enforcement, lifecycle concurrency and persistence, loopback boundary verification, frontend integration, regression tests, then documentation and ADR-0051. No prediction mathematics, abstention behaviour, dataset approval or external integration was touched.
+
+### Bugs found and fixed
+- **Synthetic seeding destroyed existing batches.** `seed_synthetic_fixture()` wrote the batch unconditionally, so re-seeding the default `SYNTHETIC_BATCH_001` silently replaced an existing batch and erased its review and withdrawal history. Now seeding creates the file exclusively and refuses an existing batch unless `allow_existing=True`; the API answers `409 BATCH_ALREADY_EXISTS`.
+- **Repeated rehearsal destroyed previous evidence.** A repeated run with the same `--timestamp` derived the same `run_id`, reused the same `runs/{run_id}` and `quarantine/{run_id}` directories and `shutil.rmtree`'d the quarantine directory. The deterministic run identity is now separated from a unique per-invocation `execution_id` used for storage, and the destructive cleanup was removed.
+- **Workspace paths were not uniformly confined.** Batch and export names could resolve outside the workspace, and a symlink matching an expected artifact could redirect a write. Names now pass through `_validate_identifier`, `_confined_path` and `_refuse_symlink`; malformed identifiers are redacted in errors.
+- **The privacy boundary was partial.** Only paths leading to approval were scanned, so a rejected action, a withdrawal, or a direct export could persist a value an approval would refuse; an unreadable batch could echo content. Every operator-supplied field is now scanned for every action, exports and reconciliation re-run the batch gate, and diagnostics name the field and a masked token only.
+- **Corrupt batches could disappear.** `list_batches` dropped an unreadable file from the dashboard. It is now surfaced as a `BatchSummary.error` (failure type only) with an `unreadable_batches_count`, and `_load_batch` turns a parse failure into a clean typed error instead of a 500 or an empty batch.
+- **Concurrent mutations could lose an update.** A per-path process-wide lock now serializes each batch's read-modify-write.
+- **Windows atomic commit could fail transiently.** `atomic_write_*` and `atomic_copy_file` commit through a bounded `os.replace` retry that tolerates a transient sharing violation but re-raises a persistent permission error.
+
+### Changed
+- `backend/railconfirm/data/operator.py`: Added workspace path safety (`_validate_identifier`, `_confined_path`, `_refuse_symlink`), per-path lock registry (`_path_lock`), `scan_batch_text_fields`, non-destructive `seed_synthetic_fixture`, `BatchSummary.error` / `_error_summary` / `unreadable_batches_count`, clean corrupt-load errors, and PII scanning on every review/withdrawal field.
+- `backend/railconfirm/data/rehearsal.py`: Added `RehearsalReport.execution_id` and `_unique_execution_id`; `canonical_dict()` now excludes `workspace` and `execution_id`; removed the destructive quarantine cleanup.
+- `backend/railconfirm/data/_io.py`: Added `_replace_with_retry` and routed all atomic commits through it.
+- `backend/railconfirm/api/v1/operator.py`: Distinguished `BATCH_ALREADY_EXISTS` (409), `INVALID_OPERATOR_INPUT` (422), `BATCH_NOT_FOUND`/`EXPORT_NOT_FOUND` (404), `RECONCILIATION_FAILED` (422) and `PERSONAL_DATA_DETECTED` (400).
+- `backend/railconfirm/api/v1/schemas.py`: Added `OperatorStatusResponse.unreadable_batches_count`, `BatchSummarySchema.error`, and bounded lengths/descriptions on review and withdrawal request bodies.
+- `backend/tests/data/test_operator.py`, `backend/tests/api/test_operator_api.py`, `backend/tests/data/test_rehearsal.py`, `backend/tests/data/test_io.py`: Added regression tests for every defect above.
+- `frontend/src/lib/types.ts`, `frontend/src/components/operator/OperatorOverview.tsx`, `frontend/src/components/operator/RehearsalView.tsx`, `frontend/src/app/operator/page.tsx`: Surfaced unreadable batches, treated a refused seed as a safe notice, guarded destructive re-export with confirmation, showed the unique execution identity, and separated refresh failure from mutation failure.
+- `frontend/src/components/operator/__tests__/operatorViews.test.tsx`, `frontend/e2e/operator.spec.ts`, `frontend/playwright.config.ts`: Added three component tests and two browser journeys; the E2E backend now uses a fresh per-run operator workspace.
+- Documentation: authored `docs/adr/ADR-0051-operator-security-privacy-and-data-integrity-hardening.md`; updated the ADR index and `CHANGELOG.md`; reconciled test baselines across `docs/PROJECT_STATUS.md`, `docs/AGENT_HANDOFF.md`, `README.md`, `docs/technical/TESTING_STRATEGY.md`, `docs/SECURITY_AND_PRIVACY.md`, `docs/architecture/API_CONTRACT.md` and `docs/data/PROSPECTIVE_COLLECTION_PROTOCOL.md`.
+
+### Decisions
+- ADR-0051: refuse-by-default seeding; deterministic report content separated from a unique execution identity; path confinement through identifier validation, resolved-parent checks and symlink refusal; one privacy boundary applied to every persisted field and every export path; per-path in-process locking as the smallest reliable concurrency mechanism, with cross-process coordination a documented non-goal and no external database.
+
+### Checks run
+- `cd backend && python -m ruff check railconfirm/ tests/` -> All checks passed (exit 0).
+- `cd backend && python -m mypy` -> Success: no issues found in 52 source files (exit 0).
+- `cd backend && python -m pytest tests/ --cov=railconfirm --cov-report=term-missing --cov-fail-under=90 -q` -> 1,344 passed, 2 skipped, 92.56% total coverage, exit 0.
+- `cd frontend && npm run type-check` -> exit 0.
+- `cd frontend && npm run lint` -> exit 0 (0 warnings).
+- `cd frontend && npm test` -> 147 passed across 8 files (exit 0).
+- `cd frontend && npm run build` -> Next.js production build succeeded, 8 static pages (`/operator` 10.8 kB).
+- `cd frontend && npm run test:e2e` -> 10 Playwright Chromium tests passed (exit 0). One earlier run failed on an ambiguous `getByRole('alert')` that also matched the Next.js route announcer; the locator was scoped by text and the suite then passed.
+- `python scripts/smoke_full_stack.py` -> Full-stack smoke passed: 11 checks over loopback sockets (exit 0).
+- `python scripts/check_repository_hygiene.py` -> Passed: 22 required files, 317 tracked files scanned (exit 0).
+- `python -m ruff check --config backend/pyproject.toml scripts/` -> All checks passed.
+- `python -c "import yaml; yaml.safe_load(open('.github/workflows/ci.yml'))"` -> ci.yml parses.
+
+### Open items
+- GitHub Actions was not run for this change; only the local commands above were executed. A local green run is not evidence about CI.
+- The personal-data scanner remains a heuristic technical safeguard, not a guarantee of zero personal data, and that is stated rather than implied.
+- The operator boundary is loopback and disabled-by-default; it is a same-machine exposure boundary, not user authentication. Any deployment intended for more than one person on a shared machine would need real access control before it enabled the workbench.
+- No real participant data has been collected or approved; the rehearsal and workbench remain synthetic and unauthorized for a real pilot.

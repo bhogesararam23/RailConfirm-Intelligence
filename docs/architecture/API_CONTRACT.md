@@ -260,25 +260,34 @@ All handled errors use one envelope, including an unrouted path and a disallowed
 | `500` | `INTERNAL_ERROR` | Unhandled failure. The exception text stays server-side; the response carries only the request id |
 | `403` | `OPERATOR_DISABLED` | Operator workbench is disabled by configuration (`RAILCONFIRM_OPERATOR_ENABLED=false`) |
 | `403` | `LOCAL_OPERATOR_REQUIRED` | Requesting client is not from a loopback address (`127.0.0.1`, `::1`) |
-| `404` | `BATCH_NOT_FOUND` | No prospective batch or export candidate found for the given `batch_id` |
+| `404` | `BATCH_NOT_FOUND` | No prospective batch or export candidate found for the given `batch_id`, or the batch file is unreadable |
+| `404` | `EXPORT_NOT_FOUND` | No export exists for the given `batch_id` when a lineage or reconcile operation requires one |
 | `404` | `REHEARSAL_NOT_FOUND` | No prior rehearsal report has been generated in the operator workspace |
+| `409` | `BATCH_ALREADY_EXISTS` | A seeding request would collide with an existing batch; seeding is non-destructive and refuses rather than overwrite (ADR-0051) |
+| `400` | `PERSONAL_DATA_DETECTED` | A submitted reviewer id or rationale (or an export row) failed the personal-data scan; nothing was persisted (ADR-0051) |
+| `422` | `INVALID_OPERATOR_INPUT` | An operator identifier, action or bounded body field failed validation (ADR-0051) |
+| `422` | `RECONCILIATION_FAILED` | A reconcile request could not be applied, e.g. the export is not stale or the batch state does not permit purging (ADR-0051) |
 
 Unknown statuses, unsupported categories, an unavailable model and insufficient evidence are **not** HTTP errors: they are `200` responses carrying an abstention, so a client can present the limitation instead of guessing from a failure.
 
 Abstention reason values: `unknown_status`, `unsupported_status`, `unsupported_class`, `unsupported_quota`, `no_trained_model`, `no_approved_data`, `model_artifact_invalid`, `insufficient_sample`, `invalid_input`. Their meanings and separations are documented in `docs/technical/INFERENCE_AND_GROUP_PROBABILITIES.md`.
 
-## Operator workbench endpoints (ADR-0050)
+## Operator workbench endpoints (ADR-0050, ADR-0051)
 
 The operator endpoints (`/v1/operator/*`) expose prospective data governance, batch audit, submission review, consent withdrawal, longitudinal export, lineage reconciliation, and rehearsal execution.
 
 **Security and Boundary Rules:**
 1. **Disabled by Default:** The endpoints refuse all requests with `403 OPERATOR_DISABLED` unless `RAILCONFIRM_OPERATOR_ENABLED=true` is explicitly configured.
-2. **Strict Loopback Binding:** The endpoints refuse requests from non-loopback client IPs with `403 LOCAL_OPERATOR_REQUIRED`.
+2. **Strict Loopback Binding:** The endpoints refuse requests from non-loopback client IPs with `403 LOCAL_OPERATOR_REQUIRED`. This limits exposure to the same machine; it is **not** user authentication.
 3. **Synthetic Governance Simulation:** All batches inspected and rehearsal runs executed operate on local synthetic fixtures. They do not constitute real railway data or authorize a real-world pilot.
-4. **No PII Persistence:** Submissions are pseudonymized (`anon_*`). Participant withdrawal purges or marks records stale across exports.
+4. **No PII Persistence:** Submissions are pseudonymized (`anon_*`). Every persisted operator field and every export path is scanned; a refused field returns `400 PERSONAL_DATA_DETECTED` and is not written. Participant withdrawal purges or marks records stale across exports.
+5. **Non-Destructive Seeding:** `POST /v1/operator/batches/seed` refuses to overwrite an existing batch, returning `409 BATCH_ALREADY_EXISTS`.
+6. **Confined Paths:** Identifiers used as path segments are validated and symlinked targets refused, so a request cannot write outside `data/operator/`.
+7. **Visible Corruption:** An unreadable batch is listed with a typed `error` and counted in `unreadable_batches_count` rather than being silently dropped.
 
 Recent contract changes:
 - Operator workbench endpoints added under `/v1/operator/` with loopback gating and typed error envelopes (ADR-0050).
+- Operator hardening: seeding is non-destructive (`409 BATCH_ALREADY_EXISTS`), personal-data refusal is typed (`400 PERSONAL_DATA_DETECTED`), operator input/reconcile failures are typed (`422 INVALID_OPERATOR_INPUT`, `422 RECONCILIATION_FAILED`), a missing export is `404 EXPORT_NOT_FOUND`, unreadable batches surface a typed `error` plus `unreadable_batches_count`, and rehearsal content is deterministic under a unique per-invocation `execution_id` (ADR-0051).
 
 ## Future tracking and context routes
 

@@ -76,7 +76,7 @@ This is the one feature that can store submitted ticket data, so it is stated ex
 
 Research datasets should be de-identified and access-controlled. Remove raw PNRs and passenger names. Preserve source IDs, sampling methodology and transformation version without exposing credentials or private data. Small subgroup metrics may also reveal information and should be aggregated appropriately.
 
-## Local operator workbench and loopback security boundary (ADR-0050)
+## Local operator workbench and loopback security boundary (ADR-0050, ADR-0051)
 
 The operator workbench (`/v1/operator/*` and `frontend/src/app/operator/`) is a local-only administrative governance environment. It is **not** a public participant collection portal.
 
@@ -88,6 +88,17 @@ The operator workbench (`/v1/operator/*` and `frontend/src/app/operator/`) is a 
 - **Consent Withdrawal & Stale Lineage:** Under Digital Personal Data Protection (DPDP) principles, participant consent may be withdrawn at any time. A withdrawal immediately excludes the submission from future exports, marks existing exports as stale (`STALE: Withdrawn Records Present`), and enables atomic reconciliation to purge withdrawn rows.
 - **Synthetic Rehearsal Boundary:** Rehearsal outcomes operate strictly on synthetic fixtures. Rehearsal success proves software path integrity only and does **not** authorize a live pilot or real data collection.
 - **Draft Notice Legal Prerequisite:** The participant consent notice (v2026.1) is a draft that requires qualified legal counsel review before any actual participant recruitment can begin.
+
+### Hardening boundaries (ADR-0051)
+
+ADR-0051 turned the workbench boundaries above into enforced invariants and closed gaps found by reviewing the running code.
+
+- **Loopback is an exposure boundary, not authentication.** Binding the workbench to `127.0.0.1`/`::1` limits who can reach it to the same machine, but it is **not** a user identity check. Any local process, script or browser extension running as the same OS user can call the operator routes. Treat loopback gating as defence-in-depth for a single-user local tool, not as access control for shared or multi-user hosts; a networked deployment would require real authentication that this build does not have.
+- **One privacy boundary over every persisted field and every export path.** Personal-data scanning is applied uniformly rather than at a single entry point. Reviewer id and review rationale are scanned for every lifecycle action (review, withdrawal, reconcile), and every export path re-scans its rows before writing. A refused field returns `400 PERSONAL_DATA_DETECTED` and nothing is persisted; the check is heuristic, so it reduces but does not eliminate the risk of personal data being stored.
+- **Non-destructive fixtures, separated identity.** Seeding an isolated synthetic batch no longer overwrites or deletes a pre-existing batch: a collision returns `409 BATCH_ALREADY_EXISTS`. Rehearsal report content stays deterministic (a stable `run_id`), while each invocation is written under a unique `execution_id` (`runs/{execution_id}`, `quarantine/{execution_id}`), so repeated runs neither destroy prior evidence nor reuse a directory. The canonical report excludes `workspace` and `execution_id` so the content hash remains reproducible.
+- **Workspace path confinement.** Every identifier that becomes a path segment is validated and refused if it escapes the operator root (`_validate_identifier`, `_confined_path`), and symlinked targets are refused (`_refuse_symlink`). This prevents a crafted `batch_id` from writing outside `data/operator/`.
+- **Corrupt inputs stay visible.** An unreadable batch is surfaced rather than silently dropped: it appears in listings with a typed `error`, is counted by `unreadable_batches_count` on `/v1/operator/status`, and a single-file read returns `404 BATCH_NOT_FOUND` instead of a fabricated summary.
+- **Reliable mutations under concurrency and crashes.** State changes take a per-path process-wide re-entrant lock (`_LOCK_REGISTRY` / `_path_lock`), so concurrent review/withdraw calls cannot lose an update, and all persistence writes go through an atomic replace with a bounded retry (`_replace_with_retry`) so a transient Windows file-lock hiccup (error 5) does not corrupt state. Two limits are explicit: the lock is per-process (a second process is not coordinated), and the retry is bounded.
 
 ## Incident response
 

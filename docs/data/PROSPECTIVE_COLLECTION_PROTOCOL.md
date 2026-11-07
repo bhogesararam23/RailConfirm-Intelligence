@@ -1,8 +1,8 @@
 # Prospective pilot collection operating protocol
 
-Last reviewed: 2026-11-06  
+Last reviewed: 2026-11-08  
 Status: Active operational protocol  
-Governance: [ADR-0050](../adr/ADR-0050-local-pilot-operations-workbench-and-rehearsal-reliability.md), [ADR-0049](../adr/ADR-0049-deterministic-offline-synthetic-lifecycle-rehearsal.md), [ADR-0045](../adr/ADR-0045-prospective-pilot-operational-hardening-and-participant-lifecycle.md), [ADR-0044](../adr/ADR-0044-consent-aware-prospective-collection-and-operator-governance.md), [ADR-0043](../adr/ADR-0043-versioned-longitudinal-observation-contract-and-point-in-time-snapshot-conversion.md), and [ADR-0007](../adr/ADR-0007-local-first-no-external-runtime-apis.md)  
+Governance: [ADR-0051](../adr/ADR-0051-operator-security-privacy-and-data-integrity-hardening.md), [ADR-0050](../adr/ADR-0050-local-pilot-operations-workbench-and-rehearsal-reliability.md), [ADR-0049](../adr/ADR-0049-deterministic-offline-synthetic-lifecycle-rehearsal.md), [ADR-0045](../adr/ADR-0045-prospective-pilot-operational-hardening-and-participant-lifecycle.md), [ADR-0044](../adr/ADR-0044-consent-aware-prospective-collection-and-operator-governance.md), [ADR-0043](../adr/ADR-0043-versioned-longitudinal-observation-contract-and-point-in-time-snapshot-conversion.md), and [ADR-0007](../adr/ADR-0007-local-first-no-external-runtime-apis.md)  
 Implementation: [backend/railconfirm/data/prospective.py](../../backend/railconfirm/data/prospective.py), [backend/railconfirm/data/operator.py](../../backend/railconfirm/data/operator.py), [backend/railconfirm/data/rehearsal.py](../../backend/railconfirm/data/rehearsal.py), and [frontend/src/app/operator/page.tsx](../../frontend/src/app/operator/page.tsx)
 
 ---
@@ -106,6 +106,18 @@ $$\text{pseudonym} = \text{"anon\_"} + \text{HMAC-SHA256}(\text{salt}, \text{raw
 - **Entropy constraints**: The space of all possible 10-digit Indian Railway PNRs is bounded by at most $10^{10}$ combinations (~33 bits of entropy). On consumer hardware, an HMAC dictionary search across $10^{10}$ numbers takes only minutes. Therefore, **salt confidentiality is critical**.
 - **Minimum salt length**: Under ADR-0045, `derive_pseudonym` strictly enforces a minimum salt length of **32 characters** (`MIN_SALT_LENGTH = 32`). Short or empty salts raise `SecurityError`.
 - **Pseudonymization vs. legal anonymization**: Salted HMAC hashing constitutes **pseudonymization**, not irreversible anonymization under GDPR Recital 26 or the India DPDP Act. A dataset carrying exact train numbers, dates, stations, and passenger sequences may still allow re-identification if paired with auxiliary operational records. Deployment salts must be held strictly in local environment variables and never committed to source control.
+
+### Enforced privacy and integrity boundaries (ADR-0051)
+
+The safeguards above are enforced, not advisory. Under ADR-0051:
+
+- **One privacy boundary over every persisted field and export path.** The scan is applied to every operator-supplied field (reviewer id, review rationale) for every lifecycle action, and re-applied to rows on every export path, not just at first intake. A refused field returns `400 PERSONAL_DATA_DETECTED` and is not written.
+- **Non-destructive seeding.** A seeding command that would collide with an existing batch refuses with `409 BATCH_ALREADY_EXISTS` rather than overwriting or deleting prior evidence.
+- **Confined workspace paths.** Any identifier used as a path segment is validated against the operator root and symlinked targets are refused, so a crafted identifier cannot read or write outside `data/operator/`.
+- **Visible corruption.** An unreadable batch is listed with a typed `error` and counted, rather than being silently dropped.
+- **Reliable mutations.** State changes take a per-path in-process lock, and persistence goes through an atomic replace with a bounded retry, so a concurrent review/withdrawal or a transient file-lock cannot lose or corrupt a record. The lock is per-process; a second process is not coordinated.
+
+The scan remains heuristic: it reduces but cannot eliminate the risk of personal data entering a batch. Human operator review stays mandatory.
 
 ---
 
@@ -304,7 +316,7 @@ To prevent severe class imbalance and cohort starvation, participant recruitment
    # Machine-readable report on stdout
    python -m railconfirm.data prospective rehearsal /tmp/railconfirm_rehearsal --json
    ```
-   This runs the entire intake → scan → audit → review → withdrawal → export → lineage → mutation → stale-detection → reconciliation → quarantine → filesystem → scientific → abstention sequence end to end against fixed synthetic data (no network, no real participant). It exits `0` only when every gate passed. The report is labelled synthetic and states a software result — **SOFTWARE REHEARSAL PASSED** — never a pilot authorization (`REAL-WORLD PILOT AUTHORIZED: NO`). A passing rehearsal does not replace the human consent, legal/privacy review, operator approval and approved real data the pilot still requires.
+   This runs the entire intake → scan → audit → review → withdrawal → export → lineage → mutation → stale-detection → reconciliation → quarantine → filesystem → scientific → abstention sequence end to end against fixed synthetic data (no network, no real participant). It exits `0` only when every gate passed. The report is labelled synthetic and states a software result — **SOFTWARE REHEARSAL PASSED** — never a pilot authorization (`REAL-WORLD PILOT AUTHORIZED: NO`). A passing rehearsal does not replace the human consent, legal/privacy review, operator approval and approved real data the pilot still requires. Under ADR-0051 each invocation writes to a unique `execution_id` directory (`runs/{execution_id}`, `quarantine/{execution_id}`) while the report body stays deterministic, so repeated runs preserve prior evidence instead of overwriting it.
 
 12. **Visual governance via Local Operator Workbench UI (ADR-0050)**:
    ```bash
