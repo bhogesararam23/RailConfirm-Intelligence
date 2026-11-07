@@ -71,7 +71,26 @@ def list_batches(
 def seed_synthetic_batch(
     service: Annotated[OperatorService, Depends(get_operator_service)],
 ) -> BatchSummarySchema:
-    summary = service.seed_synthetic_fixture()
+    try:
+        summary = service.seed_synthetic_fixture()
+    except DatasetValidationError as exc:
+        # A repeated seed refuses rather than overwriting the existing batch and
+        # erasing its review and withdrawal history, so it is reported as a
+        # conflict instead of a validation failure.
+        code = (
+            "BATCH_ALREADY_EXISTS"
+            if "already exists" in str(exc)
+            else "INVALID_OPERATOR_INPUT"
+        )
+        raise ApiProblem(
+            status_code=(
+                status.HTTP_409_CONFLICT
+                if code == "BATCH_ALREADY_EXISTS"
+                else status.HTTP_422_UNPROCESSABLE_CONTENT
+            ),
+            code=code,
+            message=str(exc),
+        ) from exc
     return BatchSummarySchema(**summary.to_dict())
 
 
@@ -87,9 +106,18 @@ def inspect_batch(
     try:
         result = service.inspect_batch(batch_id)
     except DatasetValidationError as exc:
+        code = (
+            "BATCH_NOT_FOUND"
+            if "not found" in str(exc)
+            else "INVALID_OPERATOR_INPUT"
+        )
         raise ApiProblem(
-            status_code=status.HTTP_404_NOT_FOUND,
-            code="BATCH_NOT_FOUND",
+            status_code=(
+                status.HTTP_404_NOT_FOUND
+                if code == "BATCH_NOT_FOUND"
+                else status.HTTP_422_UNPROCESSABLE_CONTENT
+            ),
+            code=code,
             message=str(exc),
         ) from exc
     return BatchInspectionResponse(
@@ -172,6 +200,12 @@ def withdraw_submission(
             reason=body.reason,
             operator=body.operator,
         )
+    except SecurityError as exc:
+        raise ApiProblem(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="PERSONAL_DATA_DETECTED",
+            message=str(exc),
+        ) from exc
     except DatasetValidationError as exc:
         code = (
             "BATCH_NOT_FOUND"
@@ -213,6 +247,14 @@ def preview_export(
 ) -> ExportPreviewResponse:
     try:
         res = service.preview_export(batch_id)
+    except SecurityError as exc:
+        # The export projection is refused when the source batch still carries
+        # personal-data patterns, so a preview cannot surface unsafe values.
+        raise ApiProblem(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="PERSONAL_DATA_DETECTED",
+            message=str(exc),
+        ) from exc
     except DatasetValidationError as exc:
         raise ApiProblem(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -238,10 +280,27 @@ def execute_export(
             dataset_id=body.dataset_id,
             source_id=body.source_id,
         )
-    except DatasetValidationError as exc:
+    except SecurityError as exc:
+        # A direct export cannot bypass the privacy boundary: the export primitive
+        # scans the whole batch and refuses when a personal-data pattern remains.
         raise ApiProblem(
-            status_code=status.HTTP_404_NOT_FOUND,
-            code="BATCH_NOT_FOUND",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="PERSONAL_DATA_DETECTED",
+            message=str(exc),
+        ) from exc
+    except DatasetValidationError as exc:
+        code = (
+            "BATCH_NOT_FOUND"
+            if "not found in workspace" in str(exc)
+            else "INVALID_OPERATOR_INPUT"
+        )
+        raise ApiProblem(
+            status_code=(
+                status.HTTP_404_NOT_FOUND
+                if code == "BATCH_NOT_FOUND"
+                else status.HTTP_422_UNPROCESSABLE_CONTENT
+            ),
+            code=code,
             message=str(exc),
         ) from exc
     return ExportExecutionResponse(**res.to_dict())
@@ -279,10 +338,29 @@ def reconcile_export(
 ) -> ReconcileExecutionResponse:
     try:
         res = service.reconcile_export(batch_id)
-    except DatasetValidationError as exc:
+    except SecurityError as exc:
+        # Reconciliation re-exports through the same privacy gate, so a batch that
+        # still carries personal data cannot be laundered into a fresh export.
         raise ApiProblem(
-            status_code=status.HTTP_404_NOT_FOUND,
-            code="RECONCILIATION_FAILED",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="PERSONAL_DATA_DETECTED",
+            message=str(exc),
+        ) from exc
+    except DatasetValidationError as exc:
+        code = (
+            "BATCH_NOT_FOUND"
+            if "not found in workspace" in str(exc)
+            else "EXPORT_NOT_FOUND"
+            if "Export dataset not found" in str(exc)
+            else "RECONCILIATION_FAILED"
+        )
+        raise ApiProblem(
+            status_code=(
+                status.HTTP_404_NOT_FOUND
+                if code in ("BATCH_NOT_FOUND", "EXPORT_NOT_FOUND")
+                else status.HTTP_422_UNPROCESSABLE_CONTENT
+            ),
+            code=code,
             message=str(exc),
         ) from exc
     return ReconcileExecutionResponse(

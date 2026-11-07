@@ -1,4 +1,4 @@
-"""Tests for operator API endpoints and security boundaries (ADR-0050)."""
+"""Tests for operator API endpoints and security boundaries (ADR-0050/0051)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from starlette.testclient import TestClient
 
 from railconfirm.api.app import create_app
 from railconfirm.data.operator import OperatorService
+from railconfirm.data.prospective import ProspectiveBatch, ReviewStatus
 
 
 @pytest.fixture
@@ -191,4 +192,140 @@ def test_operator_api_lifecycle_and_security_controls(test_operator_ws: Path) ->
     latest_reh_resp = client.get("/v1/operator/rehearsal/latest")
     assert latest_reh_resp.status_code == 200
     assert latest_reh_resp.json()["software_rehearsal_passed"] is True
+
+
+# ── ADR-0051 hardening regressions ─────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"X-Forwarded-For": "127.0.0.1"},
+        {"X-Forwarded-For": "127.0.0.1, 127.0.0.1"},
+        {"X-Real-IP": "127.0.0.1"},
+        {"Forwarded": "for=127.0.0.1;proto=http;host=localhost"},
+    ],
+)
+def test_forwarded_headers_cannot_spoof_loopback(
+    test_operator_ws: Path, headers: dict[str, str]
+) -> None:
+    service = OperatorService.from_directory(test_operator_ws)
+    app = create_app(operator_enabled=True, operator_service=service)
+    # The real peer is external; only a spoofed forwarding header claims loopback.
+    client = TestClient(app, client=("203.0.113.7", 40000))
+
+    response = client.get("/v1/operator/status", headers=headers)
+    assert response.status_code == 403
+    assert response.json()["details"][0]["code"] == "NON_LOCAL_ACCESS_FORBIDDEN"
+
+
+def test_operator_mutations_require_loopback(test_operator_ws: Path) -> None:
+    service = OperatorService.from_directory(test_operator_ws)
+    app = create_app(operator_enabled=True, operator_service=service)
+    external = TestClient(app, client=("203.0.113.7", 40000))
+
+    assert external.post("/v1/operator/batches/seed").status_code == 403
+    assert external.post("/v1/operator/rehearsal/run", json={}).status_code == 403
+    # No mutation may have been applied by the rejected external requests.
+    assert OperatorService.from_directory(test_operator_ws).list_batches() == []
+
+
+def test_operator_mutations_require_enabled_flag(test_operator_ws: Path) -> None:
+    # Default app: operator mode is disabled, so a loopback client still cannot mutate.
+    app = create_app(operator_service=OperatorService.from_directory(test_operator_ws))
+    client = TestClient(app)
+
+    assert client.post("/v1/operator/batches/seed").status_code == 403
+    assert client.post("/v1/operator/rehearsal/run", json={}).status_code == 403
+
+
+def test_operator_api_repeated_seed_returns_conflict(test_operator_ws: Path) -> None:
+    service = OperatorService.from_directory(test_operator_ws)
+    app = create_app(operator_enabled=True, operator_service=service)
+    client = TestClient(app)
+
+    first = client.post("/v1/operator/batches/seed")
+    assert first.status_code == 201
+
+    second = client.post("/v1/operator/batches/seed")
+    assert second.status_code == 409
+    assert second.json()["details"][0]["code"] == "BATCH_ALREADY_EXISTS"
+
+    # The original batch must still exist after the refused seed.
+    assert client.get("/v1/operator/batches").json()["count"] == 1
+
+
+def test_operator_api_reviewer_pii_rejected(test_operator_ws: Path) -> None:
+    service = OperatorService.from_directory(test_operator_ws)
+    app = create_app(operator_enabled=True, operator_service=service)
+    client = TestClient(app)
+    batch_id = client.post("/v1/operator/batches/seed").json()["batch_id"]
+
+    resp = client.post(
+        f"/v1/operator/batches/{batch_id}/review",
+        json={
+            "submission_id": "SUB_REH_001",
+            "action": "rejected",
+            "reviewer": "operator@example.com",
+            "rationale": "Clean rationale text.",
+        },
+    )
+    assert resp.status_code == 400
+    assert resp.json()["details"][0]["code"] == "PERSONAL_DATA_DETECTED"
+
+
+def test_operator_api_withdrawal_pii_rejected(test_operator_ws: Path) -> None:
+    service = OperatorService.from_directory(test_operator_ws)
+    app = create_app(operator_enabled=True, operator_service=service)
+    client = TestClient(app)
+    batch_id = client.post("/v1/operator/batches/seed").json()["batch_id"]
+
+    resp = client.post(
+        f"/v1/operator/batches/{batch_id}/withdraw",
+        json={
+            "submission_id": "SUB_REH_001",
+            "reason": "Reach the passenger at leak@example.com.",
+            "operator": "test_operator",
+        },
+    )
+    assert resp.status_code == 400
+    assert resp.json()["details"][0]["code"] == "PERSONAL_DATA_DETECTED"
+
+
+def test_operator_api_export_refuses_pii_tainted_batch(test_operator_ws: Path) -> None:
+    service = OperatorService.from_directory(test_operator_ws)
+    app = create_app(operator_enabled=True, operator_service=service)
+    client = TestClient(app)
+    batch_id = client.post("/v1/operator/batches/seed").json()["batch_id"]
+
+    # Inject personal data directly into the persisted batch to simulate a file
+    # that bypassed the review flow, then attempt to export it over the API.
+    path = service.workspace.get_batch_path(batch_id)
+    batch = ProspectiveBatch.load(path)
+    batch.submissions[0].review_status = ReviewStatus.APPROVED
+    batch.submissions[0].review_notes = "Call the passenger on 9876543210."
+    batch.save(path)
+
+    resp = client.post(
+        f"/v1/operator/batches/{batch_id}/export",
+        json={"dataset_id": "TEST_DATASET_PII"},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["details"][0]["code"] == "PERSONAL_DATA_DETECTED"
+
+
+def test_operator_api_surfaces_corrupt_batch(test_operator_ws: Path) -> None:
+    service = OperatorService.from_directory(test_operator_ws)
+    app = create_app(operator_enabled=True, operator_service=service)
+    client = TestClient(app)
+    client.post("/v1/operator/batches/seed")
+    (test_operator_ws / "batches" / "BATCH_CORRUPT.json").write_text("{ broken", encoding="utf-8")
+
+    listing = client.get("/v1/operator/batches").json()
+    assert listing["count"] == 2
+    corrupt = next(b for b in listing["batches"] if b["batch_id"] == "BATCH_CORRUPT")
+    assert corrupt["error"] is not None
+
+    status = client.get("/v1/operator/status").json()
+    assert status["unreadable_batches_count"] == 1
 

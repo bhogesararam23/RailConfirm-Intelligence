@@ -456,6 +456,13 @@ class OperatorStatusResponse(BaseModel):
     operator_enabled: bool
     workspace_root: str
     batches_count: int
+    unreadable_batches_count: int = Field(
+        default=0,
+        description=(
+            "Batch files that exist in the workspace but could not be read or "
+            "parsed. They are surfaced rather than silently dropped."
+        ),
+    )
     total_submissions: int
     total_pending_review: int
     total_approved: int
@@ -478,6 +485,13 @@ class BatchSummarySchema(BaseModel):
     pending_count: int
     withdrawn_count: int
     canonical_sha256: str
+    error: str | None = Field(
+        default=None,
+        description=(
+            "Set only when the batch file cannot be read or parsed. The message "
+            "names the failure type and never echoes file contents."
+        ),
+    )
 
 
 class BatchListResponse(BaseModel):
@@ -500,10 +514,23 @@ class BatchInspectionResponse(BaseModel):
 class ReviewSubmissionRequestBody(BaseModel):
     """POST /v1/operator/batches/{batch_id}/review request body."""
 
-    submission_id: str = Field(..., min_length=1)
+    submission_id: str = Field(..., min_length=1, max_length=200)
     action: str = Field(..., description="Review action: approved, rejected, quarantined, flagged_for_clarification")
-    reviewer: str = Field(..., min_length=1)
-    rationale: str = Field(..., min_length=1)
+    reviewer: str = Field(
+        ...,
+        min_length=1,
+        max_length=200,
+        description="Identifier of the human operator recording the decision.",
+    )
+    rationale: str = Field(
+        ...,
+        min_length=1,
+        max_length=4000,
+        description=(
+            "Durable explanation for the decision. Scanned for personal data; a "
+            "finding is refused for every action, not only approval."
+        ),
+    )
 
 
 class ReviewSubmissionResponse(BaseModel):
@@ -521,9 +548,19 @@ class ReviewSubmissionResponse(BaseModel):
 class WithdrawSubmissionRequestBody(BaseModel):
     """POST /v1/operator/batches/{batch_id}/withdraw request body."""
 
-    submission_id: str = Field(..., min_length=1)
-    reason: str = Field(..., min_length=1)
-    operator: str = Field(..., min_length=1)
+    submission_id: str = Field(..., min_length=1, max_length=200)
+    reason: str = Field(
+        ...,
+        min_length=1,
+        max_length=4000,
+        description="Justification for withdrawal. Scanned for personal data before persistence.",
+    )
+    operator: str = Field(
+        ...,
+        min_length=1,
+        max_length=200,
+        description="Identifier of the operator handling the withdrawal.",
+    )
 
 
 class WithdrawSubmissionResponse(BaseModel):
