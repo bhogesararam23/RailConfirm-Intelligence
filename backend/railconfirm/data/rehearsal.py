@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from enum import Enum
@@ -196,6 +195,11 @@ class RehearsalReport:
     gates: list[RehearsalGate]
     is_synthetic: bool = True
     schema_version: str = REHEARSAL_SCHEMA_VERSION
+    # Unique, per-invocation storage identity. This is deliberately *not* part of
+    # the deterministic report projection (see ``canonical_dict``): the run content
+    # is reproducible, but each execution still gets its own report and quarantine
+    # directory so a repeated run can never overwrite a previous run's evidence.
+    execution_id: str = ""
 
     @property
     def gate_ids(self) -> list[str]:
@@ -286,6 +290,7 @@ class RehearsalReport:
             "run_id": self.run_id,
             "run_timestamp": self.run_timestamp,
             "workspace": self.workspace,
+            "execution_id": self.execution_id,
             "is_synthetic": self.is_synthetic,
             "overall_status": self.overall_status.value,
             "software_rehearsal_passed": self.software_rehearsal_passed,
@@ -298,14 +303,18 @@ class RehearsalReport:
         }
 
     def canonical_dict(self) -> dict[str, Any]:
-        """A workspace-independent projection of the rehearsal report.
+        """A workspace- and execution-independent projection of the rehearsal report.
 
-        Used to demonstrate that two runs under the same configuration are
-        semantically and byte-for-byte identical regardless of which absolute
-        directory was used as the workspace.
+        Used to demonstrate that two runs under the same configuration (timestamp
+        and salt) are semantically and byte-for-byte identical regardless of which
+        absolute workspace was used and regardless of the unique execution
+        identity each invocation received. The deterministic content is the gate
+        evidence; the execution identity and workspace path are intentionally
+        excluded because they are not reproducible by design.
         """
         payload = self.to_dict()
         payload["workspace"] = "<canonical_workspace>"
+        payload["execution_id"] = "<canonical_execution>"
         return payload
 
     def canonical_fingerprint(self) -> str:
@@ -549,6 +558,23 @@ ALLOWED_WORKSPACE_ROOT_ENTRIES: frozenset[str] = frozenset({
 })
 
 
+def _unique_execution_id(ws: Path, run_id: str) -> str:
+    """Pick a storage identity that has never been used in this workspace.
+
+    ``run_id`` is deterministic (derived from the run timestamp) and stays in the
+    report content. The execution identity used for the ``runs/`` archive and the
+    ``quarantine/`` evidence directory must instead be unique per invocation, so
+    that repeating a run with an identical timestamp creates a new isolated
+    directory rather than reusing — and therefore overwriting — an earlier run.
+    """
+    candidate = run_id
+    counter = 1
+    while (ws / "runs" / candidate).exists() or (ws / "quarantine" / candidate).exists():
+        counter += 1
+        candidate = f"{run_id}-{counter}"
+    return candidate
+
+
 def run_prospective_rehearsal(
     workspace: Path | str,
     *,
@@ -595,16 +621,22 @@ def run_prospective_rehearsal(
     run_id = f"REH_{ts.strftime('%Y%m%dT%H%M%SZ')}"
     batch_dir = ws / "batch"
     export_dir = ws / "export"
-    quarantine_dir = ws / "quarantine" / run_id
     reports_dir = ws / "reports"
-    runs_dir = ws / "runs" / run_id
+
+    # The deterministic run identity names the run inside the report. The storage
+    # identity is separate and unique per invocation: two runs with an identical
+    # timestamp and configuration must not share a directory, or the second would
+    # overwrite the first's reports and quarantine evidence.
+    execution_id = _unique_execution_id(ws, run_id)
+    quarantine_dir = ws / "quarantine" / execution_id
+    runs_dir = ws / "runs" / execution_id
     run_reports_dir = runs_dir / "reports"
 
     for directory in (batch_dir, export_dir, reports_dir, runs_dir, run_reports_dir):
         directory.mkdir(parents=True, exist_ok=True)
 
-    if quarantine_dir.exists():
-        shutil.rmtree(quarantine_dir)
+    # Never clean up destructively: the directory name is unique, so a previous
+    # run's quarantine evidence is preserved rather than removed.
     quarantine_dir.mkdir(parents=True, exist_ok=True)
 
     gates: list[RehearsalGate] = []
@@ -670,6 +702,7 @@ def run_prospective_rehearsal(
         run_timestamp=ts.isoformat(),
         workspace=str(ws),
         gates=gates,
+        execution_id=execution_id,
     )
     report.gates.append(_gate_final_readiness(report))
     try:

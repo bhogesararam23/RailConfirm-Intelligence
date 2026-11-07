@@ -1,7 +1,9 @@
-"""Unit and integration tests for the local operator service layer (ADR-0050)."""
+"""Unit and integration tests for the local operator service layer (ADR-0050/0051)."""
 
 from __future__ import annotations
 
+import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,7 @@ from railconfirm.data.operator import (
     OperatorService,
     OperatorWorkspace,
 )
+from railconfirm.data.prospective import ProspectiveBatch, ReviewStatus
 from railconfirm.domain.exceptions import DatasetValidationError, SecurityError
 
 
@@ -235,3 +238,280 @@ def test_operator_service_rehearsal_run_and_retrieve(tmp_path: Path) -> None:
     assert latest is not None
     assert latest["software_rehearsal_passed"] is True
     assert latest["gate_count"] == 15
+
+
+# ── ADR-0051 hardening regressions ─────────────────────────────────────────────
+
+
+def _force_symlink(link: Path, target: Path) -> None:
+    """Create a symlink, skipping the test where the platform forbids it."""
+    try:
+        os.symlink(target, link)
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - platform dependent
+        pytest.skip(f"Symbolic links are unavailable on this platform: {exc}")
+
+
+def test_repeated_seed_refuses_and_preserves_review_history(tmp_path: Path) -> None:
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    service.seed_synthetic_fixture("BATCH_DUP_001")
+    inspection = service.inspect_batch("BATCH_DUP_001")
+    service.review_submission(
+        "BATCH_DUP_001",
+        submission_id=inspection.submissions[0]["submission_id"],
+        action="approved",
+        reviewer="op",
+        rationale="Approved a single synthetic record.",
+    )
+
+    with pytest.raises(DatasetValidationError) as exc_info:
+        service.seed_synthetic_fixture("BATCH_DUP_001")
+    assert "already exists" in str(exc_info.value)
+
+    # The first batch's review history must survive the refused re-seed.
+    after = service.inspect_batch("BATCH_DUP_001")
+    assert after.summary.approved_count == 1
+    assert after.summary.total_submissions == 8
+
+
+def test_seed_allow_existing_only_on_explicit_reset(tmp_path: Path) -> None:
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    service.seed_synthetic_fixture("BATCH_RESET_001")
+    inspection = service.inspect_batch("BATCH_RESET_001")
+    service.review_submission(
+        "BATCH_RESET_001",
+        submission_id=inspection.submissions[0]["submission_id"],
+        action="approved",
+        reviewer="op",
+        rationale="Approved before reset.",
+    )
+
+    reset = service.seed_synthetic_fixture("BATCH_RESET_001", allow_existing=True)
+    assert reset.approved_count == 0
+    assert reset.pending_count == 8
+
+
+@pytest.mark.parametrize(
+    "bad_id",
+    ["../escape", "..\\escape", "sub/dir", "a:b", ".hidden", "..", "", "   ", "x\x00y"],
+)
+def test_seed_rejects_unsafe_identifiers(tmp_path: Path, bad_id: str) -> None:
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    with pytest.raises(DatasetValidationError):
+        service.seed_synthetic_fixture(bad_id)
+    # No file may have been written for a rejected identifier.
+    assert service.workspace.list_batch_files() == []
+
+
+@pytest.mark.parametrize("bad_id", ["../escape", "..\\escape", "a/b", ".hidden", ".."])
+def test_workspace_path_resolution_rejects_traversal(tmp_path: Path, bad_id: str) -> None:
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    with pytest.raises(DatasetValidationError):
+        service.workspace.get_batch_path(bad_id)
+    with pytest.raises(DatasetValidationError):
+        service.workspace.get_export_path(bad_id)
+
+
+def test_seed_refuses_symlink_that_escapes_workspace(tmp_path: Path) -> None:
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    outside = tmp_path / "outside_batch.json"
+    outside.write_text("{}", encoding="utf-8")
+    _force_symlink(service.workspace.batches_dir / "BATCH_LINK.json", outside)
+
+    with pytest.raises(DatasetValidationError):
+        service.seed_synthetic_fixture("BATCH_LINK")
+    # The link target outside the workspace must not have been written.
+    assert outside.read_text(encoding="utf-8") == "{}"
+
+
+def test_export_refuses_symlink_that_escapes_workspace(tmp_path: Path) -> None:
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    service.seed_synthetic_fixture("BATCH_EXP_LINK")
+    inspection = service.inspect_batch("BATCH_EXP_LINK")
+    service.review_submission(
+        "BATCH_EXP_LINK",
+        submission_id=inspection.submissions[0]["submission_id"],
+        action="approved",
+        reviewer="op",
+        rationale="Approved for the export path test.",
+    )
+    outside = tmp_path / "outside_export.json"
+    outside.write_text("{}", encoding="utf-8")
+    _force_symlink(service.workspace.exports_dir / "export_BATCH_EXP_LINK.json", outside)
+
+    with pytest.raises(DatasetValidationError):
+        service.execute_export("BATCH_EXP_LINK")
+    assert outside.read_text(encoding="utf-8") == "{}"
+
+
+@pytest.mark.parametrize("action", ["approved", "rejected", "quarantined"])
+def test_review_scans_rationale_for_every_action(tmp_path: Path, action: str) -> None:
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    service.seed_synthetic_fixture("BATCH_PII_ACTION")
+    with pytest.raises(SecurityError):
+        service.review_submission(
+            "BATCH_PII_ACTION",
+            submission_id="SUB_REH_001",
+            action=action,
+            reviewer="operator",
+            rationale="Passenger contact is leak@example.com.",
+        )
+
+
+def test_review_scans_reviewer_identifier(tmp_path: Path) -> None:
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    service.seed_synthetic_fixture("BATCH_PII_REVIEWER")
+    with pytest.raises(SecurityError):
+        service.review_submission(
+            "BATCH_PII_REVIEWER",
+            submission_id="SUB_REH_001",
+            action="approved",
+            reviewer="operator@example.com",
+            rationale="Clean rationale text.",
+        )
+
+
+@pytest.mark.parametrize(
+    ("reason", "operator"),
+    [
+        ("Passenger phone 9876543210 must be removed.", "operator"),
+        ("Ordinary withdrawal reason.", "operator@example.com"),
+    ],
+)
+def test_withdraw_scans_reason_and_operator(tmp_path: Path, reason: str, operator: str) -> None:
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    service.seed_synthetic_fixture("BATCH_PII_WITHDRAW")
+    with pytest.raises(SecurityError):
+        service.withdraw_submission(
+            "BATCH_PII_WITHDRAW",
+            submission_id="SUB_REH_001",
+            reason=reason,
+            operator=operator,
+        )
+
+
+def test_export_and_preview_cannot_bypass_pii_gate(tmp_path: Path) -> None:
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    service.seed_synthetic_fixture("BATCH_PII_EXPORT")
+
+    # Inject personal data directly into the persisted batch, simulating a file
+    # that reached the workspace outside the review flow. Calling export directly
+    # must still be refused, so a direct export is not a privacy bypass.
+    path = service.workspace.get_batch_path("BATCH_PII_EXPORT")
+    batch = ProspectiveBatch.load(path)
+    batch.submissions[0].review_status = ReviewStatus.APPROVED
+    batch.submissions[0].review_notes = "Participant email on file: leak@example.com"
+    batch.save(path)
+
+    inspection = service.inspect_batch("BATCH_PII_EXPORT")
+    assert inspection.pii_scan["passed"] is False
+    assert inspection.pii_scan["findings_count"] >= 1
+
+    with pytest.raises(SecurityError):
+        service.preview_export("BATCH_PII_EXPORT")
+    with pytest.raises(SecurityError):
+        service.execute_export("BATCH_PII_EXPORT")
+
+
+@pytest.mark.parametrize("payload", ['{"batch_id": "X", ', "not json at all", ""])
+def test_corrupt_batch_is_surfaced_not_hidden(tmp_path: Path, payload: str) -> None:
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    service.seed_synthetic_fixture("BATCH_GOOD")
+    (service.workspace.batches_dir / "BATCH_CORRUPT.json").write_text(payload, encoding="utf-8")
+
+    summaries = {s.batch_id: s for s in service.list_batches()}
+    assert summaries["BATCH_CORRUPT"].error is not None
+    assert summaries["BATCH_GOOD"].error is None
+
+    status = service.get_status()
+    assert status["batches_count"] == 2
+    assert status["unreadable_batches_count"] == 1
+
+    with pytest.raises(DatasetValidationError):
+        service.inspect_batch("BATCH_CORRUPT")
+
+
+def test_review_write_failure_preserves_existing_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    service.seed_synthetic_fixture("BATCH_ATOMIC")
+    path = service.workspace.get_batch_path("BATCH_ATOMIC")
+    before = path.read_text(encoding="utf-8")
+    inspection = service.inspect_batch("BATCH_ATOMIC")
+
+    def failing_fsync(fd: int) -> None:
+        raise OSError("simulated disk failure during write")
+
+    monkeypatch.setattr(os, "fsync", failing_fsync)
+    with pytest.raises(OSError):
+        service.review_submission(
+            "BATCH_ATOMIC",
+            submission_id=inspection.submissions[0]["submission_id"],
+            action="approved",
+            reviewer="op",
+            rationale="Rationale that must never be persisted.",
+        )
+    monkeypatch.undo()
+
+    # The interrupted write leaves the original batch intact and no temp file.
+    assert path.read_text(encoding="utf-8") == before
+    assert list(service.workspace.batches_dir.glob(".tmp_*")) == []
+    assert service.inspect_batch("BATCH_ATOMIC").summary.approved_count == 0
+
+
+def test_concurrent_reviews_do_not_lose_updates(tmp_path: Path) -> None:
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    service.seed_synthetic_fixture("BATCH_CONCURRENT")
+    inspection = service.inspect_batch("BATCH_CONCURRENT")
+    sub_ids = [s["submission_id"] for s in inspection.submissions]
+    assert len(sub_ids) == 8
+
+    def approve(sub_id: str) -> None:
+        service.review_submission(
+            "BATCH_CONCURRENT",
+            submission_id=sub_id,
+            action="approved",
+            reviewer="op",
+            rationale="Concurrent approval of a synthetic record.",
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for future in [pool.submit(approve, sid) for sid in sub_ids]:
+            future.result()
+
+    # Every approval must be present; none may be dropped by a lost update.
+    assert service.inspect_batch("BATCH_CONCURRENT").summary.approved_count == 8
+
+
+def test_concurrent_review_and_withdrawal_are_consistent(tmp_path: Path) -> None:
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    service.seed_synthetic_fixture("BATCH_CONCURRENT_MIX")
+    inspection = service.inspect_batch("BATCH_CONCURRENT_MIX")
+    sub_ids = [s["submission_id"] for s in inspection.submissions]
+
+    def approve(sub_id: str) -> None:
+        service.review_submission(
+            "BATCH_CONCURRENT_MIX",
+            submission_id=sub_id,
+            action="approved",
+            reviewer="op",
+            rationale="Concurrent approval.",
+        )
+
+    def withdraw(sub_id: str) -> None:
+        service.withdraw_submission(
+            "BATCH_CONCURRENT_MIX",
+            submission_id=sub_id,
+            reason="Concurrent consent withdrawal.",
+            operator="op",
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = [pool.submit(approve, sid) for sid in sub_ids[:4]]
+        futures += [pool.submit(withdraw, sid) for sid in sub_ids[4:]]
+        for future in futures:
+            future.result()
+
+    summary = service.inspect_batch("BATCH_CONCURRENT_MIX").summary
+    assert summary.approved_count == 4
+    assert summary.withdrawn_count == 4

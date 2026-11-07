@@ -15,6 +15,9 @@ Guarantees:
 from __future__ import annotations
 
 import json
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,6 +31,7 @@ from railconfirm.data.prospective import (
     ReviewStatus,
     compute_canonical_batch_sha256,
     export_batch_to_longitudinal,
+    mask_sensitive_token,
     reconcile_and_regenerate_export,
     review_batch,
     scan_for_personal_data,
@@ -43,10 +47,100 @@ from railconfirm.data.rehearsal import (
 )
 from railconfirm.domain.exceptions import DatasetValidationError, SecurityError
 
+# ── Workspace path safety ─────────────────────────────────────────────────────
+
+# Characters that could turn a batch or export identifier into a path that
+# escapes its directory (separators, parent references, drive/ADS colons, NUL).
+_UNSAFE_IDENTIFIER_TOKENS: tuple[str, ...] = ("/", "\\", "\x00", ":")
+
+# Serializes read-modify-write of a batch file within this process, so two
+# concurrent review/withdrawal requests cannot both read the same version and
+# each write back a result that drops the other's change (a lost update). The
+# operator workbench is a single local process; cross-process coordination is a
+# documented non-goal (see ADR-0051).
+_LOCK_REGISTRY: dict[str, threading.RLock] = {}
+_LOCK_REGISTRY_GUARD = threading.Lock()
+
+
+def _path_lock(key: str) -> threading.RLock:
+    """Return the process-wide re-entrant lock guarding a given filesystem path."""
+    with _LOCK_REGISTRY_GUARD:
+        lock = _LOCK_REGISTRY.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _LOCK_REGISTRY[key] = lock
+        return lock
+
+
+def _validate_identifier(value: str, *, label: str) -> str:
+    """Validate a user-supplied batch or submission identifier.
+
+    An identifier is a single opaque token, never a path. Rejecting separators,
+    parent references, leading dots and reserved characters means it can never be
+    used to reach outside the workspace.
+    """
+    clean = value.strip()
+    if not clean:
+        raise DatasetValidationError(f"{label} must not be empty.")
+    if clean in {".", ".."} or clean.startswith("."):
+        raise DatasetValidationError(f"{label} must not begin with '.'.")
+    if any(token in clean for token in _UNSAFE_IDENTIFIER_TOKENS):
+        # The supplied value is redacted so a malformed identifier that happens to
+        # carry an email or PNR is not echoed back into the response or the log.
+        raise DatasetValidationError(
+            f"{label} '{mask_sensitive_token(value)}' must not contain path separators "
+            "or reserved characters."
+        )
+    return clean
+
+
+def _confined_path(base_dir: Path, filename: str, *, label: str) -> Path:
+    """Resolve ``base_dir / filename`` and refuse anything that leaves ``base_dir``."""
+    base = base_dir.resolve()
+    base.mkdir(parents=True, exist_ok=True)
+    candidate = (base / filename).resolve()
+    if candidate.parent != base:
+        raise DatasetValidationError(
+            f"{label} resolves outside the operator workspace directory."
+        )
+    return candidate
+
+
+def _refuse_symlink(path: Path, *, label: str) -> None:
+    """Refuse to write through a symbolic link at ``path``.
+
+    A symlink whose name matches an expected artifact could otherwise redirect a
+    write to an arbitrary file elsewhere on the machine.
+    """
+    if path.is_symlink():
+        raise DatasetValidationError(
+            f"Refusing to write {label}: '{path.name}' is a symbolic link, "
+            "which could redirect the write outside the workspace."
+        )
+
+
+def scan_batch_text_fields(batch: ProspectiveBatch) -> list[str]:
+    """Scan every operator-supplied text and identifier field in a batch for PII.
+
+    Covers review notes, reviewer identifiers, withdrawal reasons, withdrawal
+    operators and consent withdrawal reasons — not only ``review_notes`` — so a
+    finding cannot be hidden by which lifecycle field it was written into. The
+    scan is the same heuristic regex filter used elsewhere; it is a technical
+    safeguard, not a legal guarantee of zero personal data.
+    """
+    return scan_for_personal_data(batch.to_dict(), path="batch")
+
 
 @dataclass
 class BatchSummary:
-    """High-level summary of a prospective batch."""
+    """High-level summary of a prospective batch.
+
+    ``error`` is set only when a batch file exists in the workspace but cannot be
+    read or parsed. Such a batch is surfaced rather than silently dropped, so a
+    corrupt or partially written file stays visible in the dashboard instead of
+    disappearing. It carries a safe, non-identifying message; the raw file content
+    and any field values are never echoed.
+    """
 
     batch_id: str
     file_path: str
@@ -59,6 +153,7 @@ class BatchSummary:
     pending_count: int
     withdrawn_count: int
     canonical_sha256: str
+    error: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -227,30 +322,30 @@ class OperatorWorkspace:
         )
 
     def get_batch_path(self, batch_id: str) -> Path:
-        """Resolve path for a batch by identifier or filename."""
-        clean_id = batch_id.strip()
-        if not clean_id or "/" in clean_id or "\\" in clean_id or clean_id.startswith("."):
-            raise DatasetValidationError(f"Invalid batch identifier format: '{batch_id}'.")
-        # Try direct id as filename, or filename with .json, or match by batch_id content
-        direct = self.batches_dir / f"{clean_id}.json"
+        """Resolve the path of a batch, confined to the workspace batches directory."""
+        clean_id = _validate_identifier(batch_id, label="Batch identifier")
+        direct = _confined_path(self.batches_dir, f"{clean_id}.json", label="Batch path")
         if direct.is_file():
             return direct
-        named = self.batches_dir / clean_id
-        if named.is_file() and named.suffix == ".json":
-            return named
+        if clean_id.endswith(".json"):
+            named = _confined_path(self.batches_dir, clean_id, label="Batch path")
+            if named.is_file():
+                return named
         for path in self.list_batch_files():
             try:
                 batch = ProspectiveBatch.load(path)
-                if batch.batch_id == clean_id:
-                    return path
             except Exception:
                 continue
-        raise DatasetValidationError(f"Prospective batch '{clean_id}' not found in workspace.")
+            if batch.batch_id == clean_id:
+                return path
+        raise DatasetValidationError(
+            f"Prospective batch '{mask_sensitive_token(clean_id)}' not found in workspace."
+        )
 
     def get_export_path(self, batch_id: str) -> Path:
-        """Resolve default export path for a batch."""
-        clean_id = batch_id.strip()
-        return self.exports_dir / f"export_{clean_id}.json"
+        """Resolve the default export path, confined to the workspace exports directory."""
+        clean_id = _validate_identifier(batch_id, label="Export dataset identifier")
+        return _confined_path(self.exports_dir, f"export_{clean_id}.json", label="Export path")
 
 
 class OperatorService:
@@ -264,19 +359,81 @@ class OperatorService:
     def from_directory(cls, directory: Path | str) -> OperatorService:
         return cls(OperatorWorkspace(directory))
 
+    @contextmanager
+    def _locked(self, path: Path) -> Iterator[None]:
+        """Serialize a read-modify-write of ``path`` within this process.
+
+        Two concurrent operator requests could otherwise both read the same batch
+        version and each write back a result that drops the other's change (a lost
+        update). One lock per resolved path closes that window. Cross-process
+        coordination is a documented non-goal for the single-process local
+        workbench (ADR-0051); the atomic writer still guarantees no torn file.
+        """
+        lock = _path_lock(path.resolve().as_posix())
+        with lock:
+            yield
+
+    def _error_summary(self, path: Path, exc: Exception) -> BatchSummary:
+        """Describe an unreadable batch file without echoing any of its content.
+
+        The message is limited to the exception type so a corrupt file's contents
+        — which may contain personal data — are never surfaced in the dashboard or
+        API response.
+        """
+        return BatchSummary(
+            batch_id=path.stem,
+            file_path=str(path),
+            schema_version="unknown",
+            created_at="",
+            total_submissions=0,
+            approved_count=0,
+            rejected_count=0,
+            quarantined_count=0,
+            pending_count=0,
+            withdrawn_count=0,
+            canonical_sha256="",
+            error=f"Unreadable batch file ({type(exc).__name__}); content not shown.",
+        )
+
+    def _load_batch(self, path: Path) -> ProspectiveBatch:
+        """Load a batch, converting any read or parse failure into a clean error.
+
+        A corrupt or partially written file must not become an unhandled 500 or,
+        worse, be silently treated as an empty batch. The message names the failure
+        type only, so no file content is echoed.
+        """
+        try:
+            return ProspectiveBatch.load(path)
+        except Exception as exc:
+            raise DatasetValidationError(
+                f"Batch file '{path.name}' is unreadable or corrupt "
+                f"({type(exc).__name__}); it must be repaired or removed before use."
+            ) from exc
+
+    def _load_export_dataset(self, path: Path) -> Any:
+        """Load an export, converting any read or parse failure into a clean error."""
+        try:
+            return load_longitudinal_dataset(path)
+        except Exception as exc:
+            raise DatasetValidationError(
+                f"Export file '{path.name}' is unreadable or corrupt "
+                f"({type(exc).__name__}); regenerate the export before use."
+            ) from exc
+
     def get_status(self) -> dict[str, Any]:
         """Return workspace overview: counts, storage locations, and readiness."""
-        batch_files = self.workspace.list_batch_files()
-        batches = [self._summarize_batch(ProspectiveBatch.load(p), p) for p in batch_files]
+        batches = self.list_batches()
         latest_rehearsal = self.get_latest_rehearsal()
+        readable = [b for b in batches if b.error is None]
         return {
             "operator_enabled": True,
             "workspace_root": str(self.workspace.root),
             "batches_count": len(batches),
-            "total_submissions": sum(b.total_submissions for b in batches),
-            "total_pending_review": sum(b.pending_count for b in batches),
-            "total_approved": sum(b.approved_count for b in batches),
-            "total_withdrawn": sum(b.withdrawn_count for b in batches),
+            "unreadable_batches_count": len(batches) - len(readable),
+            "total_submissions": sum(b.total_submissions for b in readable),
+            "total_pending_review": sum(b.pending_count for b in readable),
+            "total_approved": sum(b.approved_count for b in readable),
+            "total_withdrawn": sum(b.withdrawn_count for b in readable),
             "latest_rehearsal_passed": (
                 latest_rehearsal.get("software_rehearsal_passed") if latest_rehearsal else None
             ),
@@ -284,38 +441,64 @@ class OperatorService:
         }
 
     def seed_synthetic_fixture(
-        self, batch_id: str = "SYNTHETIC_BATCH_001", *, salt: str = DEFAULT_REHEARSAL_SALT
+        self,
+        batch_id: str = "SYNTHETIC_BATCH_001",
+        *,
+        salt: str = DEFAULT_REHEARSAL_SALT,
+        allow_existing: bool = False,
     ) -> BatchSummary:
-        """Seed a clean synthetic batch fixture into the operator workspace."""
-        batch = build_primary_batch(salt=salt)
-        batch.batch_id = batch_id
-        path = self.workspace.batches_dir / f"{batch_id}.json"
-        batch.save(path)
-        return self._summarize_batch(batch, path)
+        """Seed a labelled synthetic batch fixture into the operator workspace.
+
+        Seeding never overwrites an existing batch by default: the target file is
+        created with an exclusive write, so a repeated seed refuses rather than
+        silently destroying a batch's review and withdrawal history. Pass
+        ``allow_existing=True`` only for an explicit, operator-confirmed reset, or
+        choose a distinct ``batch_id``.
+        """
+        clean_id = _validate_identifier(batch_id, label="Batch identifier")
+        path = _confined_path(self.workspace.batches_dir, f"{clean_id}.json", label="Batch path")
+        _refuse_symlink(path, label="synthetic batch")
+        with self._locked(path):
+            if path.exists() and not allow_existing:
+                raise DatasetValidationError(
+                    f"Prospective batch '{mask_sensitive_token(clean_id)}' already exists at "
+                    f"'{path.name}'. Refusing to overwrite it, because doing so would erase its "
+                    "review and withdrawal history. Choose a different batch_id or confirm an "
+                    "explicit reset."
+                )
+            batch = build_primary_batch(salt=salt)
+            batch.batch_id = clean_id
+            batch.save(path)
+            return self._summarize_batch(batch, path)
 
     def list_batches(self) -> list[BatchSummary]:
-        """List summaries of all available batches in the workspace."""
+        """List summaries of all batches, surfacing any that cannot be read.
+
+        A batch file that is corrupt or only partially written is reported with an
+        ``error`` summary instead of being silently dropped, so it stays visible in
+        the dashboard.
+        """
         summaries: list[BatchSummary] = []
         for path in self.workspace.list_batch_files():
             try:
                 batch = ProspectiveBatch.load(path)
-                summaries.append(self._summarize_batch(batch, path))
-            except Exception:
+            except Exception as exc:  # any read or parse failure is surfaced, never hidden
+                summaries.append(self._error_summary(path, exc))
                 continue
+            summaries.append(self._summarize_batch(batch, path))
         return summaries
 
     def inspect_batch(self, batch_id: str) -> BatchInspectionResult:
-        """Inspect a prospective batch, running validation and PII scan."""
+        """Inspect a prospective batch, running validation and a full PII scan."""
         path = self.workspace.get_batch_path(batch_id)
-        batch = ProspectiveBatch.load(path)
+        batch = self._load_batch(path)
         summary = self._summarize_batch(batch, path)
 
-        # 1. PII Scan across all text fields
-        pii_findings: list[str] = []
-        for s in batch.submissions:
-            if s.review_notes:
-                for found in scan_for_personal_data(s.review_notes):
-                    pii_findings.append(f"Submission {s.submission_id}: {found}")
+        # 1. PII scan across every operator-supplied text and identifier field,
+        #    not only review_notes: review rationales, reviewer/operator
+        #    identifiers, withdrawal reasons and consent withdrawal reasons all
+        #    pass through the same scanner.
+        pii_findings = scan_batch_text_fields(batch)
 
         pii_scan = {
             "passed": len(pii_findings) == 0,
@@ -361,16 +544,16 @@ class OperatorService:
         reviewer: str,
         rationale: str,
     ) -> ReviewSubmissionResult:
-        """Record an operator review decision for a single submission."""
-        path = self.workspace.get_batch_path(batch_id)
-        batch = ProspectiveBatch.load(path)
+        """Record an operator review decision for a single submission.
 
-        clean_sub_id = submission_id.strip()
-        target_sub = next((s for s in batch.submissions if s.submission_id == clean_sub_id), None)
-        if target_sub is None:
-            raise DatasetValidationError(
-                f"Submission '{clean_sub_id}' not found in batch '{batch_id}'."
-            )
+        Every operator-supplied field is scanned for personal data regardless of
+        the chosen action, so a rejected or quarantined review cannot be used to
+        persist — or return — a value an approval would have refused. The
+        read-modify-write is serialized so a concurrent review or withdrawal
+        cannot be silently overwritten (a lost update).
+        """
+        path = self.workspace.get_batch_path(batch_id)
+        clean_sub_id = _validate_identifier(submission_id, label="Submission identifier")
 
         clean_reviewer = reviewer.strip()
         if not clean_reviewer:
@@ -387,36 +570,50 @@ class OperatorService:
                 f"Invalid review action: '{action}'. Permitted actions: {[s.value for s in ReviewStatus]}"
             ) from exc
 
-        # If action is approved, ensure notes carry no PII before saving
-        if review_action is ReviewStatus.APPROVED:
-            for text_val in (clean_rationale, target_sub.review_notes):
-                if text_val:
-                    pii = scan_for_personal_data(text_val)
-                    if pii:
-                        raise SecurityError(
-                            f"Cannot approve submission: personal data detected: {pii}"
-                        )
+        for label, text_val in (("reviewer", clean_reviewer), ("rationale", clean_rationale)):
+            if text_val:
+                pii = scan_for_personal_data(text_val, path=label)
+                if pii:
+                    raise SecurityError(
+                        f"Cannot record review: personal data detected in {label}: {pii}"
+                    )
 
-        # Apply domain review
-        review_batch(
-            batch,
-            action=review_action,
-            reviewer=clean_reviewer,
-            rationale=clean_rationale,
-            submission_id=clean_sub_id,
-        )
-        batch.save(path)
+        with self._locked(path):
+            batch = self._load_batch(path)
+            target_sub = next(
+                (s for s in batch.submissions if s.submission_id == clean_sub_id), None
+            )
+            if target_sub is None:
+                raise DatasetValidationError(
+                    f"Submission '{mask_sensitive_token(clean_sub_id)}' not found in batch "
+                    f"'{mask_sensitive_token(batch_id)}'."
+                )
 
-        now_iso = datetime.now(tz=UTC).isoformat()
-        return ReviewSubmissionResult(
-            submission_id=clean_sub_id,
-            action=review_action.value,
-            reviewer=clean_reviewer,
-            reviewed_at=now_iso,
-            rationale=clean_rationale,
-            batch_sha256=compute_canonical_batch_sha256(batch),
-            batch_summary=self._summarize_batch(batch, path),
-        )
+            if target_sub.review_notes:
+                pii = scan_for_personal_data(target_sub.review_notes, path="review_notes")
+                if pii:
+                    raise SecurityError(
+                        f"Cannot record review: personal data detected in existing review notes: {pii}"
+                    )
+
+            review_batch(
+                batch,
+                action=review_action,
+                reviewer=clean_reviewer,
+                rationale=clean_rationale,
+                submission_id=clean_sub_id,
+            )
+            batch.save(path)
+
+            return ReviewSubmissionResult(
+                submission_id=clean_sub_id,
+                action=review_action.value,
+                reviewer=clean_reviewer,
+                reviewed_at=datetime.now(tz=UTC).isoformat(),
+                rationale=clean_rationale,
+                batch_sha256=compute_canonical_batch_sha256(batch),
+                batch_summary=self._summarize_batch(batch, path),
+            )
 
     def withdraw_submission(
         self,
@@ -426,16 +623,14 @@ class OperatorService:
         reason: str,
         operator: str,
     ) -> WithdrawSubmissionResult:
-        """Record a participant consent withdrawal."""
-        path = self.workspace.get_batch_path(batch_id)
-        batch = ProspectiveBatch.load(path)
+        """Record a participant consent withdrawal.
 
-        clean_sub_id = submission_id.strip()
-        target_sub = next((s for s in batch.submissions if s.submission_id == clean_sub_id), None)
-        if target_sub is None:
-            raise DatasetValidationError(
-                f"Submission '{clean_sub_id}' not found in batch '{batch_id}'."
-            )
+        The withdrawal reason and operator identifier are scanned for personal
+        data before persistence, and the read-modify-write is serialized against
+        concurrent reviews and withdrawals.
+        """
+        path = self.workspace.get_batch_path(batch_id)
+        clean_sub_id = _validate_identifier(submission_id, label="Submission identifier")
 
         clean_op = operator.strip()
         if not clean_op:
@@ -445,31 +640,49 @@ class OperatorService:
         if not clean_reason:
             raise DatasetValidationError("Withdrawal reason is required.")
 
-        withdraw_submission(
-            batch,
-            submission_id=clean_sub_id,
-            reason=clean_reason,
-            operator=clean_op,
-        )
-        batch.save(path)
+        for label, text_val in (("operator", clean_op), ("reason", clean_reason)):
+            pii = scan_for_personal_data(text_val, path=label)
+            if pii:
+                raise SecurityError(
+                    f"Cannot record withdrawal: personal data detected in {label}: {pii}"
+                )
 
-        latest_record = batch.withdrawal_log[-1] if batch.withdrawal_log else None
-        record_dict = latest_record.to_dict() if latest_record else {}
+        with self._locked(path):
+            batch = self._load_batch(path)
+            target_sub = next(
+                (s for s in batch.submissions if s.submission_id == clean_sub_id), None
+            )
+            if target_sub is None:
+                raise DatasetValidationError(
+                    f"Submission '{mask_sensitive_token(clean_sub_id)}' not found in batch "
+                    f"'{mask_sensitive_token(batch_id)}'."
+                )
 
-        return WithdrawSubmissionResult(
-            submission_id=clean_sub_id,
-            operator=clean_op,
-            reason=clean_reason,
-            withdrawn_at=datetime.now(tz=UTC).isoformat(),
-            batch_sha256=compute_canonical_batch_sha256(batch),
-            audit_record=record_dict,
-            batch_summary=self._summarize_batch(batch, path),
-        )
+            withdraw_submission(
+                batch,
+                submission_id=clean_sub_id,
+                reason=clean_reason,
+                operator=clean_op,
+            )
+            batch.save(path)
+
+            latest_record = batch.withdrawal_log[-1] if batch.withdrawal_log else None
+            record_dict = latest_record.to_dict() if latest_record else {}
+
+            return WithdrawSubmissionResult(
+                submission_id=clean_sub_id,
+                operator=clean_op,
+                reason=clean_reason,
+                withdrawn_at=datetime.now(tz=UTC).isoformat(),
+                batch_sha256=compute_canonical_batch_sha256(batch),
+                audit_record=record_dict,
+                batch_summary=self._summarize_batch(batch, path),
+            )
 
     def preview_export(self, batch_id: str) -> ExportPreviewResult:
         """Preview longitudinal export without writing to disk."""
         path = self.workspace.get_batch_path(batch_id)
-        batch = ProspectiveBatch.load(path)
+        batch = self._load_batch(path)
 
         # Generate in-memory longitudinal dataset
         dataset = export_batch_to_longitudinal(
@@ -507,14 +720,24 @@ class OperatorService:
         dataset_id: str | None = None,
         source_id: str | None = None,
     ) -> ExportExecutionResult:
-        """Atomically export approved submissions to a longitudinal dataset."""
+        """Atomically export approved submissions to a longitudinal dataset.
+
+        The source batch's full text is scanned for personal data by the export
+        primitive, so a batch that violates the privacy rules cannot be exported,
+        including by invoking export directly. The destination is confined to the
+        workspace export directory and a pre-existing symbolic link there is
+        refused, so an export cannot be redirected outside the workspace.
+        """
         path = self.workspace.get_batch_path(batch_id)
-        batch = ProspectiveBatch.load(path)
+        batch = self._load_batch(path)
 
         export_path = self.workspace.get_export_path(batch.batch_id)
+        _refuse_symlink(export_path, label="export dataset")
         effective_dataset_id = dataset_id or f"EXPORT_{batch.batch_id}"
         effective_source_id = source_id or f"operator_batch_{batch.batch_id}"
 
+        # The export primitive scans the whole batch and raises SecurityError when
+        # any personal-data pattern is present, before anything is written.
         dataset = export_batch_to_longitudinal(
             batch,
             dataset_id=effective_dataset_id,
@@ -522,7 +745,9 @@ class OperatorService:
             require_all_approved=False,
             export_timestamp=datetime.now(tz=UTC),
         )
-        dataset.save(export_path)
+
+        with self._locked(export_path):
+            dataset.save(export_path)
 
         lineage = verify_export_lineage(batch, dataset)
         total_passengers = sum(len(bg.passengers) for bg in dataset.booking_groups)
@@ -542,7 +767,7 @@ class OperatorService:
     ) -> LineageInspectionResult:
         """Verify export lineage against the current source batch."""
         path = self.workspace.get_batch_path(batch_id)
-        batch = ProspectiveBatch.load(path)
+        batch = self._load_batch(path)
 
         resolved_export = (
             Path(export_path).resolve()
@@ -554,7 +779,7 @@ class OperatorService:
                 f"Export dataset not found at '{resolved_export}'. Generate an export first."
             )
 
-        dataset = load_longitudinal_dataset(resolved_export)
+        dataset = self._load_export_dataset(resolved_export)
         lineage = verify_export_lineage(batch, dataset)
         recorded_sha = str(dataset.metadata.get("source_batch_sha256", ""))
         current_sha = compute_canonical_batch_sha256(batch)
@@ -578,7 +803,7 @@ class OperatorService:
     ) -> ReconcileExecutionResult:
         """Safely reconcile and regenerate export to eliminate withdrawn or unapproved records."""
         path = self.workspace.get_batch_path(batch_id)
-        batch = ProspectiveBatch.load(path)
+        batch = self._load_batch(path)
 
         resolved_export = (
             Path(export_path).resolve()
@@ -589,15 +814,17 @@ class OperatorService:
             raise DatasetValidationError(
                 f"Export dataset not found at '{resolved_export}'. Reconcile requires an existing export."
             )
+        _refuse_symlink(resolved_export, label="reconciled export dataset")
 
-        current_dataset = load_longitudinal_dataset(resolved_export)
-        reconciled, lineage = reconcile_and_regenerate_export(
-            batch,
-            current_dataset,
-            resolved_export,
-            overwrite=True,
-            export_timestamp=datetime.now(tz=UTC),
-        )
+        current_dataset = self._load_export_dataset(resolved_export)
+        with self._locked(resolved_export):
+            reconciled, lineage = reconcile_and_regenerate_export(
+                batch,
+                current_dataset,
+                resolved_export,
+                overwrite=True,
+                export_timestamp=datetime.now(tz=UTC),
+            )
         recorded_sha = str(reconciled.metadata.get("source_batch_sha256", ""))
         current_sha = compute_canonical_batch_sha256(batch)
 
@@ -628,14 +855,22 @@ class OperatorService:
         salt: str | None = None,
         run_timestamp: datetime | None = None,
     ) -> RehearsalReport:
-        """Execute a deterministic offline synthetic rehearsal in the workspace."""
+        """Execute a deterministic offline synthetic rehearsal in the workspace.
+
+        The whole run is serialized per rehearsal workspace so two concurrent
+        invocations cannot race on the same execution identity and overwrite each
+        other's archive. Each run still receives its own unique ``runs/`` and
+        ``quarantine/`` directory, so serialization is about atomicity, not about
+        discarding history.
+        """
         rehearsal_ws = self.workspace.rehearsals_dir / "latest"
         rehearsal_ws.mkdir(parents=True, exist_ok=True)
-        return run_prospective_rehearsal(
-            rehearsal_ws,
-            salt=salt,
-            run_timestamp=run_timestamp,
-        )
+        with self._locked(rehearsal_ws):
+            return run_prospective_rehearsal(
+                rehearsal_ws,
+                salt=salt,
+                run_timestamp=run_timestamp,
+            )
 
     def get_latest_rehearsal(self) -> dict[str, Any] | None:
         """Read the latest rehearsal report if present."""

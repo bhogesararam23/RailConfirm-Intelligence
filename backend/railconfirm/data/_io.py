@@ -2,6 +2,13 @@
 
 Provides crash-safe write helpers used across the data package to ensure that
 file-write interruptions never corrupt or truncate an existing file.
+
+The commit step uses a bounded retry around ``os.replace``: on Windows,
+``MoveFileExW`` with ``MOVEFILE_REPLACE_EXISTING`` can transiently fail with a
+sharing violation when a concurrent writer, a search indexer or an antivirus
+scanner holds the destination open for a few milliseconds. Retrying the rename
+tolerates that window; if it persists, the original error is re-raised so a
+genuine permission problem is still reported rather than hidden.
 """
 
 from __future__ import annotations
@@ -10,11 +17,29 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import pandas as pd
+
+# Bounded retry budget for the atomic rename. Worst-case added latency is about
+# half a second before the original error is re-raised.
+_REPLACE_RETRY_ATTEMPTS = 10
+_REPLACE_RETRY_DELAY_SECONDS = 0.01
+
+
+def _replace_with_retry(temp_path: Path, target: Path) -> None:
+    """Rename *temp_path* onto *target*, tolerating a transient sharing violation."""
+    for attempt in range(1, _REPLACE_RETRY_ATTEMPTS + 1):
+        try:
+            os.replace(temp_path, target)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_RETRY_ATTEMPTS:
+                raise
+            time.sleep(_REPLACE_RETRY_DELAY_SECONDS * attempt)
 
 
 def _sync_dir(dir_path: Path) -> None:
@@ -66,7 +91,7 @@ def atomic_write_text(path: Path | str, text: str, *, encoding: str = "utf-8") -
                 os.chmod(temp_path, existing_mode)
             except OSError:
                 pass
-        os.replace(temp_path, target)
+        _replace_with_retry(temp_path, target)
         _sync_dir(target.parent)
         return target
     except Exception:
@@ -140,7 +165,7 @@ def atomic_write_csv(
                 os.chmod(temp_path, existing_mode)
             except OSError:
                 pass
-        os.replace(temp_path, target)
+        _replace_with_retry(temp_path, target)
         _sync_dir(target.parent)
         return target
     except Exception:
@@ -184,7 +209,7 @@ def atomic_copy_file(source: Path | str, destination: Path | str) -> Path:
         shutil.copy2(src, temp_path)
         with open(temp_path, "r+b") as f:
             os.fsync(f.fileno())
-        os.replace(temp_path, dst)
+        _replace_with_retry(temp_path, dst)
         _sync_dir(dst.parent)
         return dst
     except Exception:

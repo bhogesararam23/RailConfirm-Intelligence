@@ -51,9 +51,40 @@ def test_rehearsal_is_deterministic_for_the_same_workspace(tmp_path: Path) -> No
     first = run_prospective_rehearsal(workspace)
     second = run_prospective_rehearsal(workspace)
 
-    assert json.dumps(first.to_dict(), sort_keys=True) == json.dumps(
-        second.to_dict(), sort_keys=True
-    )
+    # Deterministic *content* (gate evidence, timestamps, counts) must be identical.
+    # The execution identity is intentionally excluded: every invocation gets a
+    # genuinely unique storage identity so a repeated run cannot overwrite the
+    # previous run's reports or quarantine evidence.
+    assert first.canonical_dict() == second.canonical_dict()
+    assert first.canonical_fingerprint() == second.canonical_fingerprint()
+    assert first.execution_id != second.execution_id
+
+
+def test_repeated_runs_with_the_same_timestamp_use_distinct_storage_identity(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    ts = datetime(2026, 5, 1, 12, 0, tzinfo=UTC)
+
+    first = run_prospective_rehearsal(workspace, run_timestamp=ts)
+    second = run_prospective_rehearsal(workspace, run_timestamp=ts)
+
+    # The deterministic run_id stays the same, so the report content is stable.
+    assert first.run_id == second.run_id
+    # The storage identity differs, so neither run destroys the other's evidence.
+    assert first.execution_id != second.execution_id
+
+    first_quarantine = workspace / "quarantine" / first.execution_id
+    second_quarantine = workspace / "quarantine" / second.execution_id
+    assert first_quarantine.is_dir()
+    assert second_quarantine.is_dir()
+    assert first_quarantine != second_quarantine
+
+    # Both runs' archived reports survive; the second did not delete the first.
+    first_runs = workspace / "runs" / first.execution_id / "reports" / "rehearsal_report.json"
+    second_runs = workspace / "runs" / second.execution_id / "reports" / "rehearsal_report.json"
+    assert first_runs.is_file()
+    assert second_runs.is_file()
 
 
 def test_rehearsal_writes_labelled_machine_and_human_reports(tmp_path: Path) -> None:
