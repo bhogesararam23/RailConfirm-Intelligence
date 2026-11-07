@@ -260,6 +260,12 @@ export interface OperatorStatus {
   operator_enabled: boolean;
   workspace_root: string;
   batches_count: number;
+  /**
+   * Batch files present in the workspace that could not be read or parsed. The
+   * backend surfaces these rather than dropping them, so the dashboard must show
+   * them instead of quietly reporting a smaller batch count.
+   */
+  unreadable_batches_count: number;
   total_submissions: number;
   total_pending_review: number;
   total_approved: number;
@@ -280,6 +286,12 @@ export interface BatchSummary {
   pending_count: number;
   withdrawn_count: number;
   canonical_sha256: string;
+  /**
+   * Set only when the batch file cannot be read or parsed. A corrupt or
+   * partially written batch stays visible in the dashboard with this message
+   * instead of disappearing; it never echoes the file's contents.
+   */
+  error: string | null;
 }
 
 export interface BatchInspection {
@@ -378,6 +390,14 @@ export interface RehearsalReportData {
   run_id: string;
   run_timestamp: string;
   workspace: string;
+  /**
+   * The unique storage identity this execution received. It is distinct from the
+   * deterministic `run_id`: two runs with identical timestamps and configuration
+   * share a `run_id` but never an `execution_id`, so neither can overwrite the
+   * other's report or quarantine evidence. Optional because a report stored
+   * before this identity existed has none.
+   */
+  execution_id?: string;
   is_synthetic: boolean;
   overall_status: 'pass' | 'warn' | 'fail';
   software_rehearsal_passed: boolean;

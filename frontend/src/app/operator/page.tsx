@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ApiFailure,
   executeExport,
   fetchBatches,
   fetchLatestRehearsal,
@@ -46,6 +47,8 @@ export default function OperatorPage() {
 
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  /** A safe, non-failure outcome (e.g. a refused duplicate seed). Never styled as an error. */
+  const [notice, setNotice] = useState<string | null>(null);
   const [isDisabled, setIsDisabled] = useState<boolean>(false);
 
   const [isSeeding, setIsSeeding] = useState<boolean>(false);
@@ -80,6 +83,7 @@ export default function OperatorPage() {
   const loadInitialData = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setNotice(null);
     setIsDisabled(false);
     try {
       const stat = await fetchOperatorStatus();
@@ -93,10 +97,17 @@ export default function OperatorPage() {
       const batchRes = await fetchBatches();
       setBatches(batchRes.batches);
 
-      if (batchRes.batches.length > 0) {
-        const targetId = batchRes.batches[0].batch_id;
-        setSelectedBatchId(targetId);
-        await loadBatchDetails(targetId);
+      // Prefer a readable batch. Auto-selecting a corrupt one would fail inspection
+      // and leave the operator looking at an error for a file they never chose.
+      const firstReadable = batchRes.batches.find((b) => !b.error);
+      if (firstReadable) {
+        setSelectedBatchId(firstReadable.batch_id);
+        await loadBatchDetails(firstReadable.batch_id);
+      } else {
+        setSelectedBatchId(null);
+        setInspection(null);
+        setExportPreview(null);
+        setLineage(null);
       }
 
       const latestReh = await fetchLatestRehearsal();
@@ -121,12 +132,15 @@ export default function OperatorPage() {
 
   const handleSelectBatch = async (batchId: string) => {
     setSelectedBatchId(batchId);
+    setError(null);
+    setNotice(null);
     await loadBatchDetails(batchId);
   };
 
   const handleSeedBatch = async () => {
     setIsSeeding(true);
     setError(null);
+    setNotice(null);
     try {
       const seeded = await seedSyntheticBatch();
       const stat = await fetchOperatorStatus();
@@ -136,7 +150,25 @@ export default function OperatorPage() {
       setSelectedBatchId(seeded.batch_id);
       await loadBatchDetails(seeded.batch_id);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Seeding synthetic batch failed.');
+      if (err instanceof ApiFailure && err.code === 'BATCH_ALREADY_EXISTS') {
+        // A refused duplicate is a safe outcome, not a failure: the existing batch
+        // and its review/withdrawal history were deliberately preserved. Refresh so
+        // the operator sees the batch that already exists rather than an empty page.
+        setNotice(
+          `${err.message} Nothing was overwritten — the existing batch and its review ` +
+            'and withdrawal history are intact.',
+        );
+        try {
+          const stat = await fetchOperatorStatus();
+          setStatus(stat);
+          const bList = await fetchBatches();
+          setBatches(bList.batches);
+        } catch {
+          // The duplicate was still refused; a failed refresh must not mask that.
+        }
+      } else {
+        setError(err instanceof Error ? err.message : 'Seeding synthetic batch failed.');
+      }
     } finally {
       setIsSeeding(false);
     }
@@ -145,6 +177,7 @@ export default function OperatorPage() {
   const handleRunRehearsal = async () => {
     setIsRehearsing(true);
     setError(null);
+    setNotice(null);
     try {
       const result = await runRehearsal();
       setRehearsalReport(result.report);
@@ -167,23 +200,50 @@ export default function OperatorPage() {
     rationale: string,
   ) => {
     if (!selectedBatchId) return;
-    await reviewSubmission(selectedBatchId, submissionId, action, reviewer, rationale);
-    await loadBatchDetails(selectedBatchId);
-    const stat = await fetchOperatorStatus();
-    setStatus(stat);
+    const batchId = selectedBatchId;
+    setNotice(null);
+    // Only the mutation may reject here. Once it has succeeded the decision is
+    // recorded server-side; a failed refresh must not be reported as a failed
+    // review, or the operator would re-submit a decision that already applied.
+    await reviewSubmission(batchId, submissionId, action, reviewer, rationale);
+    try {
+      await loadBatchDetails(batchId);
+      const stat = await fetchOperatorStatus();
+      setStatus(stat);
+    } catch {
+      // Derived view is stale; the recorded decision still stands.
+    }
   };
 
   const handleWithdraw = async (submissionId: string, reason: string, operator: string) => {
     if (!selectedBatchId) return;
-    await withdrawSubmission(selectedBatchId, submissionId, reason, operator);
-    await loadBatchDetails(selectedBatchId);
-    const stat = await fetchOperatorStatus();
-    setStatus(stat);
+    const batchId = selectedBatchId;
+    setNotice(null);
+    await withdrawSubmission(batchId, submissionId, reason, operator);
+    try {
+      await loadBatchDetails(batchId);
+      const stat = await fetchOperatorStatus();
+      setStatus(stat);
+    } catch {
+      // Derived view is stale; the recorded withdrawal still stands.
+    }
   };
 
   const handleExport = async () => {
     if (!selectedBatchId) return;
+    if (
+      lineage !== null &&
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        'An export already exists for this batch. Executing again replaces it with a ' +
+          'fresh export of the currently approved submissions. Continue?',
+      )
+    ) {
+      return;
+    }
     setIsExporting(true);
+    setError(null);
+    setNotice(null);
     try {
       await executeExport(selectedBatchId);
       await loadBatchDetails(selectedBatchId);
@@ -197,6 +257,8 @@ export default function OperatorPage() {
   const handleReconcile = async () => {
     if (!selectedBatchId) return;
     setIsReconciling(true);
+    setError(null);
+    setNotice(null);
     try {
       await reconcileExport(selectedBatchId);
       await loadBatchDetails(selectedBatchId);
@@ -284,6 +346,13 @@ export default function OperatorPage() {
         <div role="alert" className="rounded-md border border-rose-300 bg-rose-50 p-4 text-sm text-rose-800">
           <p className="font-bold">Error:</p>
           <p>{error}</p>
+        </div>
+      )}
+
+      {notice && (
+        <div role="status" className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <p className="font-bold">Notice:</p>
+          <p>{notice}</p>
         </div>
       )}
 

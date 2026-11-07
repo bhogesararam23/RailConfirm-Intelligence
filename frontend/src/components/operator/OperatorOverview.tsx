@@ -60,6 +60,25 @@ export function OperatorOverview({
         </div>
       </div>
 
+      {/* Corrupt / unreadable batch warning. The backend keeps these visible rather
+          than dropping them, so the dashboard must not hide them either. */}
+      {status.unreadable_batches_count > 0 && (
+        <div
+          role="alert"
+          className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
+        >
+          <p className="font-semibold">
+            {status.unreadable_batches_count} batch file
+            {status.unreadable_batches_count > 1 ? 's are' : ' is'} present in the workspace but
+            could not be read.
+          </p>
+          <p className="mt-1 text-xs">
+            They are listed below as unreadable and are excluded from the totals. Repair or remove
+            the files after inspecting them; do not treat the counts above as complete.
+          </p>
+        </div>
+      )}
+
       {/* Control Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
         <div className="flex items-center gap-3">
@@ -77,7 +96,9 @@ export function OperatorOverview({
             ) : (
               batches.map((b) => (
                 <option key={b.batch_id} value={b.batch_id}>
-                  {b.batch_id} ({b.total_submissions} submissions)
+                  {b.error
+                    ? `${b.batch_id} (unreadable)`
+                    : `${b.batch_id} (${b.total_submissions} submissions)`}
                 </option>
               ))
             )}

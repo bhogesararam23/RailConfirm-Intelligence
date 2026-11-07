@@ -96,5 +96,45 @@ test.describe('Operator Workbench End-to-End Lifecycle', () => {
     await expect(page.getByText(/Generate a labelled synthetic batch/i)).toBeVisible();
     await expect(page.getByText(/Safe reconciliation/i)).toBeVisible();
   });
+
+  test('a repeated seed is refused without destroying the existing batch', async ({ page }) => {
+    await page.goto('/operator');
+
+    const seedBtn = page.getByRole('button', { name: /Seed Synthetic Batch/i });
+    await expect(seedBtn).toBeVisible();
+
+    // First seed in this isolated workspace either creates the batch or, if the
+    // preceding test already seeded it, is refused safely.
+    await seedBtn.click();
+    await expect(seedBtn).toBeEnabled();
+
+    // The second seed must be refused with a safe notice, never an error banner.
+    await seedBtn.click();
+    await expect(page.getByText(/Nothing was overwritten/i)).toBeVisible();
+
+    // The original batch and its selection are intact.
+    await expect(page.getByLabel(/Active Batch/i)).toContainText('SYNTHETIC_BATCH_001');
+  });
+
+  test('a personal-data review rationale is visibly refused, never a false success', async ({
+    page,
+  }) => {
+    await page.goto('/operator');
+    await page.getByRole('button', { name: /Submissions & Review/i }).click();
+
+    await page.getByRole('button', { name: /Review SUB_REH_008/i }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+
+    // An email in the rationale is personal data the gate must block.
+    await page.getByLabel(/Review Rationale/i).fill('Please contact leak@example.com about this.');
+    await page.getByRole('button', { name: /Save Review Decision/i }).click();
+
+    // Scope to the error banner: Next.js renders a route announcer that also
+    // carries role="alert", so an unscoped getByRole('alert') is ambiguous.
+    await expect(
+      page.getByRole('alert').filter({ hasText: /personal data detected/i }),
+    ).toBeVisible();
+    await expect(page.getByText(/transitioned to/i)).toHaveCount(0);
+  });
 });
 

@@ -13,6 +13,7 @@ const mockStatus: OperatorStatus = {
   operator_enabled: true,
   workspace_root: '/local/data/operator',
   batches_count: 1,
+  unreadable_batches_count: 0,
   total_submissions: 8,
   total_pending_review: 6,
   total_approved: 2,
@@ -33,6 +34,7 @@ const mockBatchSummary: BatchSummary = {
   pending_count: 6,
   withdrawn_count: 0,
   canonical_sha256: 'deadbeef1234567890abcdef',
+  error: null,
 };
 
 const mockInspection: BatchInspection = {
@@ -263,6 +265,82 @@ describe('Operator UI Components', () => {
     // Expand gate
     fireEvent.click(screen.getByText('Generate a labelled synthetic batch'));
     expect(screen.getByText('Wrote 8 synthetic submissions.')).toBeInTheDocument();
+  });
+
+  it('OperatorOverview surfaces unreadable batches instead of hiding them', () => {
+    const corruptBatch: BatchSummary = {
+      ...mockBatchSummary,
+      batch_id: 'BATCH_CORRUPT',
+      total_submissions: 0,
+      error: "Batch file 'BATCH_CORRUPT.json' is unreadable or corrupt.",
+    };
+
+    render(
+      <OperatorOverview
+        status={{ ...mockStatus, batches_count: 2, unreadable_batches_count: 1 }}
+        batches={[mockBatchSummary, corruptBatch]}
+        selectedBatchId="BATCH_TEST_001"
+        onSelectBatch={vi.fn()}
+        onSeedBatch={vi.fn()}
+        onRunRehearsal={vi.fn()}
+        onRefresh={vi.fn()}
+        isSeeding={false}
+        isRehearsing={false}
+      />,
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/could not be read/i);
+    // The corrupt batch stays listed and is labelled unreadable, not dropped.
+    expect(screen.getByText('BATCH_CORRUPT (unreadable)')).toBeInTheDocument();
+    expect(screen.getByText('BATCH_TEST_001 (8 submissions)')).toBeInTheDocument();
+  });
+
+  it('SubmissionReviewView reports a server failure and never shows false success', async () => {
+    const onReview = vi.fn().mockRejectedValue(new Error('Personal data pattern detected in rationale.'));
+    render(<SubmissionReviewView inspection={mockInspection} onReview={onReview} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Review SUB_001/i }));
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Review Rationale/i), {
+        target: { value: 'leak@example.com' },
+      });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save Review Decision/i }));
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/Personal data pattern detected/i);
+    expect(screen.queryByText(/transitioned to/i)).not.toBeInTheDocument();
+  });
+
+  it('WithdrawalLineageView reports a server failure instead of a false success', async () => {
+    const onWithdraw = vi.fn().mockRejectedValue(new Error('Personal data pattern detected in reason.'));
+    render(
+      <WithdrawalLineageView
+        inspection={mockInspection}
+        lineage={null}
+        exportPreview={null}
+        onWithdraw={onWithdraw}
+        onExport={vi.fn().mockResolvedValue(undefined)}
+        onReconcile={vi.fn().mockResolvedValue(undefined)}
+        onRefreshLineage={vi.fn().mockResolvedValue(undefined)}
+        isExporting={false}
+        isReconciling={false}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Submission ID/i), { target: { value: 'SUB_001' } });
+      fireEvent.change(screen.getByLabelText(/Withdrawal Reason/i), {
+        target: { value: 'contact 9876543210' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Record Withdrawal/i }));
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/Personal data pattern detected/i);
+    expect(screen.queryByText(/withdrawn successfully/i)).not.toBeInTheDocument();
   });
 });
 

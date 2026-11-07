@@ -79,6 +79,12 @@ export function RehearsalView({
                 <span className="text-xs font-bold uppercase tracking-wider text-gray-600">
                   Run ID: {report.run_id} ({report.run_timestamp})
                 </span>
+                {report.execution_id && (
+                  <span className="block font-mono text-[11px] text-gray-500">
+                    Execution: {report.execution_id} — a unique identity, so this run did not
+                    replace any previous report or quarantine evidence.
+                  </span>
+                )}
                 <h4 className="text-lg font-bold">
                   {report.software_rehearsal_passed
                     ? 'SOFTWARE REHEARSAL PASSED'

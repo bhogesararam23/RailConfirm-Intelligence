@@ -1,5 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 function resolvePython(): string {
@@ -20,6 +21,11 @@ const BACKEND_PORT = process.env.BACKEND_PORT || '8010';
 const FRONTEND_PORT = process.env.FRONTEND_PORT || '3010';
 const FRONTEND_URL = `http://127.0.0.1:${FRONTEND_PORT}`;
 const BACKEND_URL = `http://127.0.0.1:${BACKEND_PORT}`;
+
+// A fresh operator workspace per E2E invocation. The operator workbench refuses a
+// repeated seed rather than overwriting an existing batch, so a run must never
+// inherit the batches, reviews or exports of a previous run.
+const OPERATOR_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'railconfirm-operator-e2e-'));
 
 export default defineConfig({
   testDir: './e2e',
@@ -53,6 +59,7 @@ export default defineConfig({
         RAILCONFIRM_HISTORY_ENABLED: 'true',
         RAILCONFIRM_PERSIST_PREDICTIONS: 'true',
         RAILCONFIRM_OPERATOR_ENABLED: 'true',
+        RAILCONFIRM_OPERATOR_DIR: OPERATOR_DIR,
         RAILCONFIRM_CORS_ALLOWED_ORIGINS: JSON.stringify([
           'http://localhost:3000',
           'http://127.0.0.1:3000',
