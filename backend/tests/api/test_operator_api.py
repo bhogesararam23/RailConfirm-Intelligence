@@ -40,7 +40,7 @@ def test_operator_api_refuses_non_local_client(test_operator_ws: Path) -> None:
     response = client.get("/v1/operator/status")
     assert response.status_code == 403
     payload = response.json()
-    assert payload["details"][0]["code"] == "NON_LOCAL_ACCESS_FORBIDDEN"
+    assert payload["details"][0]["code"] == "LOCAL_OPERATOR_REQUIRED"
     assert "192.168.1.100" in payload["error"]
 
 
@@ -216,7 +216,7 @@ def test_forwarded_headers_cannot_spoof_loopback(
 
     response = client.get("/v1/operator/status", headers=headers)
     assert response.status_code == 403
-    assert response.json()["details"][0]["code"] == "NON_LOCAL_ACCESS_FORBIDDEN"
+    assert response.json()["details"][0]["code"] == "LOCAL_OPERATOR_REQUIRED"
 
 
 def test_operator_mutations_require_loopback(test_operator_ws: Path) -> None:
@@ -312,6 +312,67 @@ def test_operator_api_export_refuses_pii_tainted_batch(test_operator_ws: Path) -
     )
     assert resp.status_code == 400
     assert resp.json()["details"][0]["code"] == "PERSONAL_DATA_DETECTED"
+
+
+def test_operator_api_withdrawal_is_terminal(test_operator_ws: Path) -> None:
+    """The HTTP review route cannot supersede a participant withdrawal.
+
+    Regression: the review endpoint accepted any valid ``ReviewStatus``, so a
+    ``rejected`` or ``quarantined`` decision overwrote the WITHDRAWN status of a
+    submission whose consent was already withdrawn, and ``action="withdrawn"``
+    produced a withdrawal with no consent flag and no audit record. A consent
+    refusal was also labelled ``400 PERSONAL_DATA_DETECTED``, which misdescribes
+    the failure to any client reading the code.
+    """
+    service = OperatorService.from_directory(test_operator_ws)
+    app = create_app(operator_enabled=True, operator_service=service)
+    client = TestClient(app)
+    batch_id = client.post("/v1/operator/batches/seed").json()["batch_id"]
+    inspection = client.get(f"/v1/operator/batches/{batch_id}").json()
+    sub_id = inspection["submissions"][0]["submission_id"]
+
+    withdrawn = client.post(
+        f"/v1/operator/batches/{batch_id}/withdraw",
+        json={
+            "submission_id": sub_id,
+            "reason": "Participant withdrew consent.",
+            "operator": "privacy_officer",
+        },
+    )
+    assert withdrawn.status_code == 200
+
+    for action in ("rejected", "quarantined"):
+        resp = client.post(
+            f"/v1/operator/batches/{batch_id}/review",
+            json={
+                "submission_id": sub_id,
+                "action": action,
+                "reviewer": "operator_alpha",
+                "rationale": "Attempting to supersede the withdrawal.",
+            },
+        )
+        assert resp.status_code == 409
+        assert resp.json()["details"][0]["code"] == "CONSENT_WITHDRAWN"
+
+    not_a_review_action = client.post(
+        f"/v1/operator/batches/{batch_id}/review",
+        json={
+            "submission_id": sub_id,
+            "action": "withdrawn",
+            "reviewer": "operator_alpha",
+            "rationale": "Withdrawing through the review endpoint.",
+        },
+    )
+    assert not_a_review_action.status_code == 422
+    assert not_a_review_action.json()["details"][0]["code"] == "INVALID_OPERATOR_INPUT"
+
+    after = client.get(f"/v1/operator/batches/{batch_id}").json()
+    target = next(s for s in after["submissions"] if s["submission_id"] == sub_id)
+    assert target["review_status"] == "withdrawn"
+    assert after["summary"]["withdrawn_count"] == 1
+    assert after["summary"]["rejected_count"] == 0
+    assert after["summary"]["quarantined_count"] == 0
+    assert len(after["withdrawal_log"]) == 1
 
 
 def test_operator_api_surfaces_corrupt_batch(test_operator_ws: Path) -> None:

@@ -15,6 +15,7 @@ from railconfirm.data.longitudinal import (
 from railconfirm.data.prospective import (
     DEFAULT_NOTICE_VERSION,
     MIN_SALT_LENGTH,
+    PERMITTED_CONSENT_BASES,
     PROSPECTIVE_COLLECTION_SCHEMA_VERSION,
     ConsentMetadata,
     ExportLineageReport,
@@ -931,6 +932,153 @@ def test_pii_scanner_comprehensive_types():
 
     # Non-ASCII Hindi/regional text without personal identifiers
     assert scan_for_personal_data({"station_hi": "नई दिल्ली", "notes": "भारतीय रेल"}) == []
+
+
+def test_review_action_cannot_supersede_participant_withdrawal(
+    sample_submission: ProspectiveSubmission,
+):
+    """Withdrawal is terminal: no review action may overwrite a withdrawn submission.
+
+    Regression: only the APPROVED branch was guarded, so a REJECTED or QUARANTINED
+    review silently replaced the participant's WITHDRAWN status while
+    ``consent.withdrawn`` stayed True. The audit then reported ``withdrawn: 0``
+    alongside ``withdrawn_submissions: 1``, and a later real withdrawal recorded
+    the wrong prior status in its audit record.
+    """
+    batch = ProspectiveBatch(
+        batch_id="BATCH_WITHDRAWAL_TERMINAL_001",
+        created_at=datetime(2026, 11, 1, 12, 0, tzinfo=UTC),
+        submissions=[sample_submission],
+    )
+    withdraw_submission(
+        batch,
+        submission_id=sample_submission.submission_id,
+        reason="Participant requested erasure prior to dataset release.",
+        operator="privacy_officer",
+    )
+
+    for action in (ReviewStatus.REJECTED, ReviewStatus.QUARANTINED, ReviewStatus.PENDING_REVIEW):
+        with pytest.raises(SecurityError, match="participant consent was withdrawn"):
+            review_batch(
+                batch,
+                action=action,
+                reviewer="auditor",
+                rationale="Attempting to supersede a withdrawn submission.",
+            )
+
+    sub = batch.submissions[0]
+    assert sub.review_status == ReviewStatus.WITHDRAWN
+    assert sub.consent.withdrawn is True
+    assert sub.reviewed_by == "privacy_officer"
+    assert sub.review_notes == (
+        "Consent withdrawn by participant: Participant requested erasure prior to dataset release."
+    )
+
+    report = validate_prospective_batch(batch)
+    assert report.review_status_counts[ReviewStatus.WITHDRAWN.value] == 1
+    assert report.review_status_counts[ReviewStatus.REJECTED.value] == 0
+    assert report.review_status_counts[ReviewStatus.QUARANTINED.value] == 0
+    assert report.withdrawn_submissions == 1
+
+
+def test_repeated_withdrawal_after_a_refused_review_keeps_the_lifecycle_consistent(
+    sample_submission: ProspectiveSubmission,
+):
+    """A refused re-review must leave the batch byte-identical in the fields it owns.
+
+    Regression: combined with ``test_review_action_cannot_supersede_participant_withdrawal``,
+    this pins the ordering evidence. Before the fix a REJECTED review flipped the
+    status to ``rejected``, so the participant's second withdrawal request was
+    logged with ``prior_review_status="rejected"``.
+    """
+    batch = ProspectiveBatch(
+        batch_id="BATCH_WITHDRAWAL_TERMINAL_002",
+        created_at=datetime(2026, 11, 1, 12, 0, tzinfo=UTC),
+        submissions=[sample_submission],
+    )
+    withdraw_submission(
+        batch,
+        submission_id=sample_submission.submission_id,
+        reason="First request.",
+        operator="privacy_officer",
+    )
+
+    with pytest.raises(SecurityError, match="participant consent was withdrawn"):
+        review_batch(
+            batch,
+            action=ReviewStatus.REJECTED,
+            reviewer="auditor",
+            rationale="Refused.",
+        )
+
+    withdrawn = withdraw_submission(
+        batch,
+        submission_id=sample_submission.submission_id,
+        reason="Participant confirmed the withdrawal.",
+        operator="operator_deputy",
+    )
+    assert withdrawn.review_status == ReviewStatus.WITHDRAWN
+    assert len(batch.withdrawal_log) == 2
+    assert batch.withdrawal_log[1].prior_review_status == ReviewStatus.WITHDRAWN.value
+
+
+def test_review_batch_refuses_the_withdrawal_action(sample_submission: ProspectiveSubmission):
+    """Withdrawal is not a review decision.
+
+    Regression: ``review_batch(action=ReviewStatus.WITHDRAWN)`` set the review
+    status without recording ``consent.withdrawn``/``withdrawn_at`` or appending a
+    ``WithdrawalAuditRecord``, producing a second, evidence-free representation of
+    withdrawal that no export or lineage check could audit.
+    """
+    batch = ProspectiveBatch(
+        batch_id="BATCH_WITHDRAWAL_TERMINAL_003",
+        created_at=datetime(2026, 11, 1, 12, 0, tzinfo=UTC),
+        submissions=[sample_submission],
+    )
+
+    with pytest.raises(DatasetValidationError, match="not a review action"):
+        review_batch(
+            batch,
+            action=ReviewStatus.WITHDRAWN,
+            reviewer="auditor",
+            rationale="Withdrawing through the review path.",
+        )
+
+    sub = batch.submissions[0]
+    assert sub.review_status == ReviewStatus.PENDING_REVIEW
+    assert sub.consent.withdrawn is False
+    assert sub.consent.withdrawn_at is None
+    assert sub.review_notes is None
+    assert batch.withdrawal_log == []
+
+
+def test_consent_gate_accepts_every_permitted_basis(sample_submission: ProspectiveSubmission):
+    """The consent gate consults ``PERMITTED_CONSENT_BASES`` rather than a copy of it.
+
+    Regression: the gate compared against a hardcoded literal set that contained
+    ``research_partner_authorized`` (a basis ``ConsentMetadata`` refuses) and omitted
+    ``institutional_research_agreement``, which ``docs/data/DATA_CONTRACT.md`` and
+    ADR-0044 document as permitted. A schema-valid institutional agreement could
+    therefore never satisfy ``is_consent_valid``.
+    """
+    for basis in PERMITTED_CONSENT_BASES:
+        sub = sample_submission
+        sub.consent = ConsentMetadata(
+            consent_basis=basis,
+            notice_version=DEFAULT_NOTICE_VERSION,
+            purpose_records=["confirmation_probability_research"],
+        )
+        batch = ProspectiveBatch(
+            batch_id="BATCH_CONSENT_BASIS_001",
+            created_at=datetime(2026, 11, 1, 12, 0, tzinfo=UTC),
+            submissions=[sub],
+        )
+        report = validate_prospective_batch(batch)
+        assert report.is_consent_valid is True, basis
+        assert report.is_legally_reviewed is True, basis
+
+    assert "institutional_research_agreement" in PERMITTED_CONSENT_BASES
+    assert "research_partner_authorized" not in PERMITTED_CONSENT_BASES
 
 
 

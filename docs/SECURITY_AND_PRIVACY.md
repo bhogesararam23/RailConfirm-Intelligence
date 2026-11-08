@@ -100,6 +100,13 @@ ADR-0051 turned the workbench boundaries above into enforced invariants and clos
 - **Corrupt inputs stay visible.** An unreadable batch is surfaced rather than silently dropped: it appears in listings with a typed `error`, is counted by `unreadable_batches_count` on `/v1/operator/status`, and a single-file read returns `404 BATCH_NOT_FOUND` instead of a fabricated summary.
 - **Reliable mutations under concurrency and crashes.** State changes take a per-path process-wide re-entrant lock (`_LOCK_REGISTRY` / `_path_lock`), so concurrent review/withdraw calls cannot lose an update, and all persistence writes go through an atomic replace with a bounded retry (`_replace_with_retry`) so a transient Windows file-lock hiccup (error 5) does not corrupt state. Two limits are explicit: the lock is per-process (a second process is not coordinated), and the retry is bounded.
 
+### Consent and withdrawal invariants (ADR-0052)
+
+- **Withdrawal is terminal.** A participant's withdrawal is a consent fact, not a review preference. Once `consent.withdrawn` is set or `review_status` is `WITHDRAWN`, every review action (`approved`, `rejected`, `quarantined`, `pending_review`) is refused with a `SecurityError`, and the API reports it as `409 CONSENT_WITHDRAWN`. No later decision can overwrite the withdrawal, and the audit surfaces stay mutually consistent. A repeated withdrawal remains idempotent: it keeps the original `withdrawn_at` and appends its own audit record.
+- **One audited route per transition.** `review_batch()` refuses `ReviewStatus.WITHDRAWN`; `withdraw_submission()` (CLI `prospective withdraw`, API `POST /v1/operator/batches/{id}/withdraw`) is the only path that writes the consent metadata and the `WithdrawalAuditRecord`. A withdrawal cannot be recorded without that evidence.
+- **Codes match the published contract.** The non-loopback refusal is `403 LOCAL_OPERATOR_REQUIRED`, and the terminal-withdrawal conflict is `409 CONSENT_WITHDRAWN`, distinct from the `400 PERSONAL_DATA_DETECTED` used for contaminated input.
+- **One definition per permitted set.** The consent-basis gate reads the same `PERMITTED_CONSENT_BASES` constant the schema enforces, so a gate and a specification cannot drift apart.
+
 ## Incident response
 
 If a credential, PNR or private provider output is accidentally committed:

@@ -148,6 +148,14 @@ def review_submission(
             rationale=body.rationale,
         )
     except SecurityError as exc:
+        # A terminal withdrawal is a state conflict, not contaminated input; the
+        # distinct code lets a client tell the two refusals apart.
+        if "participant consent was withdrawn" in str(exc):
+            raise ApiProblem(
+                status_code=status.HTTP_409_CONFLICT,
+                code="CONSENT_WITHDRAWN",
+                message=str(exc),
+            ) from exc
         raise ApiProblem(
             status_code=status.HTTP_400_BAD_REQUEST,
             code="PERSONAL_DATA_DETECTED",

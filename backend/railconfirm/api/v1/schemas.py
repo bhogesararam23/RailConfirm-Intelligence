@@ -515,7 +515,13 @@ class ReviewSubmissionRequestBody(BaseModel):
     """POST /v1/operator/batches/{batch_id}/review request body."""
 
     submission_id: str = Field(..., min_length=1, max_length=200)
-    action: str = Field(..., description="Review action: approved, rejected, quarantined, flagged_for_clarification")
+    action: str = Field(
+        ...,
+        description=(
+            "Review action: approved, rejected or quarantined. Consent withdrawal is "
+            "not a review action and is refused here; use POST .../withdraw."
+        ),
+    )
     reviewer: str = Field(
         ...,
         min_length=1,

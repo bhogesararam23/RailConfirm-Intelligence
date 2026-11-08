@@ -3047,3 +3047,45 @@ Audited the ADR-0050 operator workbench for destructive, privacy-leaking or dish
 - The personal-data scanner remains a heuristic technical safeguard, not a guarantee of zero personal data, and that is stated rather than implied.
 - The operator boundary is loopback and disabled-by-default; it is a same-machine exposure boundary, not user authentication. Any deployment intended for more than one person on a shared machine would need real access control before it enabled the workbench.
 - No real participant data has been collected or approved; the rehearsal and workbench remain synthetic and unauthorized for a real pilot.
+
+## 2026-11-08 — Withdrawal terminality and one audited route per lifecycle transition (ADR-0052)
+
+### Scope
+A post-ADR-0051 reliability audit of the prospective data lifecycle checked each governance transition against the code that enforces it rather than against the happy path, then fixed the confirmed defects and added permanent regression coverage. The dependency order followed was: read the governing documents and the actual Git state, reproduce each suspected defect against current code, rank by severity and reachability, fix the smallest set, test, reconcile documentation, commit and check remote CI. No prediction mathematics, model-promotion rule or abstention behaviour was touched. HEAD at the start of the session was `3650236c57115f0fe61a402c1cb1e571d08102e5` on `main`, matching the expected starting point, with a clean working tree.
+
+### Defects found and fixed
+- **Withdrawal was not terminal.** `review_batch()` applied a reviewed status to every targeted submission and only the `APPROVED` branch was guarded, so a later `rejected`, `quarantined` or `pending_review` action silently overwrote `ReviewStatus.WITHDRAWN` while `consent.withdrawn` stayed `True`. The audit report then contradicted itself (`review_status_counts` showed `rejected: 1, withdrawn: 0` while `withdrawn_submissions` and the operator `withdrawn_count` still read `1`), the workbench showed "Rejected" for a withdrawn participant, and a later genuine withdrawal recorded `prior_review_status="rejected"`. Every review action is now refused with a `SecurityError` for a withdrawn submission, so no field is mutated.
+- **A second, unaudited withdrawal route existed.** `ReviewStatus.WITHDRAWN` was accepted as a `review_batch(action=...)` value, exposed as `prospective review --action withdraw` and as `OperatorService.review_submission(action="withdrawn")`. Reached that way it set only `review_status` — no `consent.withdrawn`, no `withdrawn_at`, no `withdrawal_reason`, no `WithdrawalAuditRecord`. `review_batch()` now refuses the withdrawal action and directs the caller to `withdraw_submission()`; the CLI action set is `approve`/`reject`/`quarantine`; the review request schema no longer advertises a withdrawal action.
+- **The consent-basis gate drifted from its contract.** `is_consent_valid` compared against the inline literal `{"explicit_opt_in", "user_initiated_submission", "research_partner_authorized"}`. `ConsentMetadata` refuses `research_partner_authorized`, and the data contract documents `institutional_research_agreement` instead, so the gate accepted a value the schema rejects and rejected a permitted one. The gate now reads `PERMITTED_CONSENT_BASES`, the single module constant the schema enforces.
+- **The loopback refusal code contradicted its own ADR.** ADR-0050 and the published API contract and privacy policy name the non-loopback refusal `LOCAL_OPERATOR_REQUIRED`, while `require_local_operator` raised `NON_LOCAL_ACCESS_FORBIDDEN`. The implementation was aligned to the accepted decision.
+
+### Changed
+- `backend/railconfirm/data/prospective.py`: `review_batch()` refuses the `WITHDRAWN` action and refuses every action for a withdrawn submission; `is_consent_valid` uses `PERMITTED_CONSENT_BASES`.
+- `backend/railconfirm/data/__main__.py`: `prospective review --action` choices reduced to `approve`/`reject`/`quarantine`; the `withdraw` subcommand is unchanged and remains the supported route.
+- `backend/railconfirm/api/dependencies.py`: non-loopback refusal reported as `LOCAL_OPERATOR_REQUIRED`.
+- `backend/railconfirm/api/v1/operator.py`: a terminal-withdrawal `SecurityError` maps to `409 CONSENT_WITHDRAWN`, distinct from `400 PERSONAL_DATA_DETECTED`.
+- `backend/railconfirm/api/v1/schemas.py`: the review request `action` description no longer advertises a withdrawal action.
+- `frontend/src/components/operator/SubmissionReviewView.tsx`: a withdrawn submission opens a read-only form with the remedy stated; the invalid `flagged_for_clarification` option was removed; the review select and save control are disabled.
+- `backend/tests/data/test_prospective.py`, `backend/tests/data/test_operator.py`, `backend/tests/data/test_intake_cli.py`, `backend/tests/api/test_operator_api.py`, `frontend/src/components/operator/__tests__/operatorViews.test.tsx`: regression tests for every defect above (7 backend, 2 frontend), plus two existing loopback tests updated to the corrected code.
+
+### Decisions
+- ADR-0052: withdrawal is terminal and is not a review action; a lifecycle transition has exactly one audited route; a refusal is reported under the code its contract names (`409 CONSENT_WITHDRAWN`, `403 LOCAL_OPERATOR_REQUIRED`); a permitted-value set has one definition. Alternatives considered and rejected: allowing review to overwrite withdrawal with a UI warning, keeping a second withdrawal action that delegates internally, reusing `400 PERSONAL_DATA_DETECTED` for the state conflict, correcting the ADR-0050 wording instead of the code, and introducing a persisted lifecycle state machine.
+
+### Checks run
+- Reproduction before the fix: the seven new backend regression tests were run against the defective code and failed as required — `6 failed, 97 deselected` for the initial selection, with the API case showing `POST /v1/operator/batches/SYNTHETIC_BATCH_001/review` returning `200 OK` after a successful withdrawal.
+- `cd backend && python -m ruff check railconfirm/ tests/` -> All checks passed (exit 0).
+- `cd backend && python -m mypy` -> Success: no issues found in 52 source files (exit 0).
+- `cd backend && python -m pytest tests/ -q --cov=railconfirm --cov-report=term-missing --cov-fail-under=90` -> 1,352 passed, 2 skipped, 92.66% total coverage, exit 0 (re-run on the final tree after the `dependencies.py` change).
+- `cd frontend && npm run type-check` -> exit 0.
+- `cd frontend && npm run lint` -> exit 0 (0 warnings).
+- `cd frontend && npm test` -> 149 passed across 8 files (exit 0).
+- `cd frontend && npm run build` -> Next.js production build succeeded, 8 static pages (`/operator` 10.9 kB).
+- `cd frontend && npm run test:e2e` -> 10 Playwright Chromium tests passed (exit 0), re-run on the final tree.
+- `python scripts/smoke_full_stack.py` -> Full-stack smoke passed: 11 checks over loopback sockets (exit 0), re-run on the final tree.
+- `python scripts/check_repository_hygiene.py` -> Passed: 22 required files, 319 files scanned (exit 0).
+
+### Open items
+- GitHub Actions was not run for this change; only the local commands above were executed. A local green run is not evidence about CI, and the remote run must be inspected separately.
+- The `/v1/operator/*` boundary remains a loopback, disabled-by-default exposure boundary — not authentication. A shared-machine or networked deployment would need real access control before the workbench is enabled.
+- The personal-data scanner remains a heuristic safeguard; it cannot guarantee zero personal data. The withdrawal and consent invariants are enforced, but no legal or railway authorization exists.
+- No real participant data has been collected or approved; the rehearsal and workbench remain synthetic and unauthorized for a real pilot. Removing the second withdrawal route changes the CLI and API surface, so any client that used `review --action withdraw` must move to the dedicated withdrawal route.

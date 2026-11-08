@@ -92,6 +92,31 @@ const mockInspection: BatchInspection = {
   withdrawal_log: [],
 };
 
+const mockWithdrawnInspection: BatchInspection = {
+  ...mockInspection,
+  summary: { ...mockBatchSummary, approved_count: 1, withdrawn_count: 1, pending_count: 6 },
+  submissions: [
+    {
+      ...mockInspection.submissions[0],
+      submission_id: 'SUB_WITHDRAWN',
+      review_status: 'withdrawn',
+      review_notes: 'Participant requested erasure',
+      reviewed_by: 'privacy_officer',
+      reviewed_at: '2026-05-02T09:00:00Z',
+    },
+  ],
+  withdrawal_log: [
+    {
+      submission_id: 'SUB_WITHDRAWN',
+      pseudonym_group_id: 'anon_grp_001',
+      withdrawn_at: '2026-05-02T09:00:00Z',
+      reason: 'Participant requested erasure',
+      operator: 'privacy_officer',
+      prior_review_status: 'approved',
+    },
+  ],
+};
+
 const mockRehearsalReport: RehearsalReportData = {
   schema_version: '1.0.0',
   run_id: 'REH_20260501T120000Z',
@@ -191,6 +216,52 @@ describe('Operator UI Components', () => {
       fireEvent.click(screen.getByRole('button', { name: /Save Review Decision/i }));
     });
     expect(onReview).toHaveBeenCalledWith('SUB_001', 'approved', 'operator_lead', 'Approved synthetic test');
+  });
+
+  it('SubmissionReviewView treats a withdrawn submission as terminal and read-only', async () => {
+    const onReview = vi.fn().mockResolvedValue(undefined);
+    render(<SubmissionReviewView inspection={mockWithdrawnInspection} onReview={onReview} />);
+
+    expect(screen.getByText('SUB_WITHDRAWN')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Review SUB_WITHDRAWN/i }));
+    });
+
+    // The review form is presented, but the decision controls are locked.
+    const actionSelect = screen.getByLabelText(/Review Action/i) as HTMLSelectElement;
+    expect(actionSelect).toBeDisabled();
+
+    // Only the three real review actions are offered; withdrawal is not an action.
+    const optionValues = Array.from(actionSelect.querySelectorAll('option')).map((o) => o.value);
+    expect(optionValues).toEqual(['approved', 'rejected', 'quarantined']);
+    expect(optionValues).not.toContain('flagged_for_clarification');
+
+    // The terminal-withdrawal notice is shown and the save control is disabled.
+    expect(screen.getByText(/Withdrawal is terminal/i)).toBeInTheDocument();
+    const saveButton = screen.getByRole('button', { name: /Save Review Decision/i });
+    expect(saveButton).toBeDisabled();
+
+    // Even a forced submit must never emit a review request for a withdrawn submission.
+    await act(async () => {
+      fireEvent.click(saveButton);
+    });
+    expect(onReview).not.toHaveBeenCalled();
+  });
+
+  it('SubmissionReviewView exposes only real review actions for a pending submission', async () => {
+    const onReview = vi.fn().mockResolvedValue(undefined);
+    render(<SubmissionReviewView inspection={mockInspection} onReview={onReview} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Review SUB_001/i }));
+    });
+
+    const actionSelect = screen.getByLabelText(/Review Action/i) as HTMLSelectElement;
+    const optionValues = Array.from(actionSelect.querySelectorAll('option')).map((o) => o.value);
+    expect(optionValues).toEqual(['approved', 'rejected', 'quarantined']);
+    expect(optionValues).not.toContain('flagged_for_clarification');
+    expect(optionValues).not.toContain('withdrawn');
   });
 
   it('WithdrawalLineageView submits withdrawal and renders export controls', async () => {

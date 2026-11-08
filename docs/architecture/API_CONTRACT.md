@@ -32,8 +32,8 @@ Status: describes the implemented `/v1` surface of `backend/railconfirm/api/`. F
 | `GET /v1/operator/batches` | List registered prospective batches with counts and PII scan status (ADR-0050) |
 | `POST /v1/operator/batches/seed` | Seed an isolated deterministic synthetic prospective batch fixture (ADR-0050) |
 | `GET /v1/operator/batches/{batch_id}` | Detailed inspection: metadata, PII scan, audit report, submissions (ADR-0050) |
-| `POST /v1/operator/batches/{batch_id}/review` | Record operator review decision, reviewer id and rationale (ADR-0050) |
-| `POST /v1/operator/batches/{batch_id}/withdraw` | Record participant consent withdrawal and log audit entry (ADR-0050) |
+| `POST /v1/operator/batches/{batch_id}/review` | Record operator review decision (`approved`, `rejected`, `quarantined`), reviewer id and rationale; withdrawal is not a review action (ADR-0050, ADR-0052) |
+| `POST /v1/operator/batches/{batch_id}/withdraw` | Record participant consent withdrawal and log audit entry; the single audited withdrawal route (ADR-0050, ADR-0052) |
 | `GET /v1/operator/batches/{batch_id}/export-preview` | Preview approved submissions eligible for export (ADR-0050) |
 | `POST /v1/operator/batches/{batch_id}/export` | Execute standardized longitudinal export in v2.0.0 format (ADR-0050) |
 | `GET /v1/operator/batches/{batch_id}/lineage` | Verify export lineage against current source state (ADR-0050) |
@@ -264,6 +264,7 @@ All handled errors use one envelope, including an unrouted path and a disallowed
 | `404` | `EXPORT_NOT_FOUND` | No export exists for the given `batch_id` when a lineage or reconcile operation requires one |
 | `404` | `REHEARSAL_NOT_FOUND` | No prior rehearsal report has been generated in the operator workspace |
 | `409` | `BATCH_ALREADY_EXISTS` | A seeding request would collide with an existing batch; seeding is non-destructive and refuses rather than overwrite (ADR-0051) |
+| `409` | `CONSENT_WITHDRAWN` | A review action was attempted on a submission whose participant consent was withdrawn; withdrawal is terminal, so no review action is accepted (ADR-0052) |
 | `400` | `PERSONAL_DATA_DETECTED` | A submitted reviewer id or rationale (or an export row) failed the personal-data scan; nothing was persisted (ADR-0051) |
 | `422` | `INVALID_OPERATOR_INPUT` | An operator identifier, action or bounded body field failed validation (ADR-0051) |
 | `422` | `RECONCILIATION_FAILED` | A reconcile request could not be applied, e.g. the export is not stale or the batch state does not permit purging (ADR-0051) |
@@ -281,13 +282,15 @@ The operator endpoints (`/v1/operator/*`) expose prospective data governance, ba
 2. **Strict Loopback Binding:** The endpoints refuse requests from non-loopback client IPs with `403 LOCAL_OPERATOR_REQUIRED`. This limits exposure to the same machine; it is **not** user authentication.
 3. **Synthetic Governance Simulation:** All batches inspected and rehearsal runs executed operate on local synthetic fixtures. They do not constitute real railway data or authorize a real-world pilot.
 4. **No PII Persistence:** Submissions are pseudonymized (`anon_*`). Every persisted operator field and every export path is scanned; a refused field returns `400 PERSONAL_DATA_DETECTED` and is not written. Participant withdrawal purges or marks records stale across exports.
-5. **Non-Destructive Seeding:** `POST /v1/operator/batches/seed` refuses to overwrite an existing batch, returning `409 BATCH_ALREADY_EXISTS`.
-6. **Confined Paths:** Identifiers used as path segments are validated and symlinked targets refused, so a request cannot write outside `data/operator/`.
-7. **Visible Corruption:** An unreadable batch is listed with a typed `error` and counted in `unreadable_batches_count` rather than being silently dropped.
+5. **Withdrawal Is Terminal:** `POST .../withdraw` is the only audited withdrawal route. A review request against a withdrawn submission is refused with `409 CONSENT_WITHDRAWN`; no review action (`approved`, `rejected`, `quarantined`) is accepted for it, and it stays excluded from every export (ADR-0052).
+6. **Non-Destructive Seeding:** `POST /v1/operator/batches/seed` refuses to overwrite an existing batch, returning `409 BATCH_ALREADY_EXISTS`.
+7. **Confined Paths:** Identifiers used as path segments are validated and symlinked targets refused, so a request cannot write outside `data/operator/`.
+8. **Visible Corruption:** An unreadable batch is listed with a typed `error` and counted in `unreadable_batches_count` rather than being silently dropped.
 
 Recent contract changes:
 - Operator workbench endpoints added under `/v1/operator/` with loopback gating and typed error envelopes (ADR-0050).
 - Operator hardening: seeding is non-destructive (`409 BATCH_ALREADY_EXISTS`), personal-data refusal is typed (`400 PERSONAL_DATA_DETECTED`), operator input/reconcile failures are typed (`422 INVALID_OPERATOR_INPUT`, `422 RECONCILIATION_FAILED`), a missing export is `404 EXPORT_NOT_FOUND`, unreadable batches surface a typed `error` plus `unreadable_batches_count`, and rehearsal content is deterministic under a unique per-invocation `execution_id` (ADR-0051).
+- Withdrawal is terminal: review actions on a withdrawn submission are refused with `409 CONSENT_WITHDRAWN`, the review action set is `approved`/`rejected`/`quarantined` only, the non-loopback refusal is reported as `403 LOCAL_OPERATOR_REQUIRED` as ADR-0050 specified, and the consent-basis gate reads the same permitted set the schema enforces (ADR-0052).
 
 ## Future tracking and context routes
 

@@ -18,10 +18,17 @@ export function SubmissionReviewView({ inspection, onReview }: SubmissionReviewV
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const selectedSub = inspection.submissions.find((s) => s.submission_id === selectedSubmissionId);
+  // Withdrawal is terminal: the API refuses every review action on a withdrawn
+  // submission, so the form is presented as read-only rather than failing on save.
+  const selectedIsWithdrawn = selectedSub?.review_status === 'withdrawn';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSubmissionId) return;
+    if (selectedIsWithdrawn) {
+      setFormError('Consent was withdrawn for this submission and cannot be reviewed.');
+      return;
+    }
     if (!reviewer.trim()) {
       setFormError('Reviewer identifier is required.');
       return;
@@ -120,7 +127,11 @@ export function SubmissionReviewView({ inspection, onReview }: SubmissionReviewV
                       aria-label={`Review ${sub.submission_id}`}
                       onClick={() => {
                         setSelectedSubmissionId(sub.submission_id);
-                        setReviewAction(sub.review_status === 'pending_review' ? 'approved' : sub.review_status);
+                        setReviewAction(
+                          sub.review_status === 'pending_review' || sub.review_status === 'withdrawn'
+                            ? 'approved'
+                            : sub.review_status,
+                        );
                         setFormError(null);
                       }}
                       className="rounded bg-gray-100 px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -202,6 +213,13 @@ export function SubmissionReviewView({ inspection, onReview }: SubmissionReviewV
               </div>
             )}
 
+            {selectedIsWithdrawn && (
+              <div role="status" className="rounded border border-gray-300 bg-gray-50 p-3 text-xs text-gray-700">
+                Participant consent was withdrawn for this submission. Withdrawal is terminal: the
+                submission can no longer be reviewed, and it stays excluded from every export.
+              </div>
+            )}
+
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label htmlFor="review-action" className="block text-xs font-medium text-gray-700">
@@ -210,13 +228,13 @@ export function SubmissionReviewView({ inspection, onReview }: SubmissionReviewV
                 <select
                   id="review-action"
                   value={reviewAction}
+                  disabled={selectedIsWithdrawn}
                   onChange={(e) => setReviewAction(e.target.value)}
-                  className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-1.5 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-500"
                 >
                   <option value="approved">Approved (eligible for export)</option>
                   <option value="rejected">Rejected (excluded from export)</option>
                   <option value="quarantined">Quarantined (isolated for investigation)</option>
-                  <option value="flagged_for_clarification">Flagged for Clarification</option>
                 </select>
               </div>
 
@@ -259,7 +277,7 @@ export function SubmissionReviewView({ inspection, onReview }: SubmissionReviewV
               </button>
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || selectedIsWithdrawn}
                 className="rounded-md bg-blue-600 px-4 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
               >
                 {submitting ? 'Recording decision…' : 'Save Review Decision'}

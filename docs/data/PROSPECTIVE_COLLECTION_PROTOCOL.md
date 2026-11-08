@@ -134,9 +134,11 @@ python -m railconfirm.data prospective withdraw data/prospective/batch_001.json 
     --operator maintainer_lead
 ```
 - The command invokes `withdraw_submission()`, setting `consent.withdrawn = True`, recording `consent.withdrawn_at` with an aware UTC timestamp, and transitioning `review_status` to `ReviewStatus.WITHDRAWN`.
+- `prospective withdraw` is the **only** audited withdrawal route. `prospective review` accepts only the review actions `approve`, `reject` and `quarantine`; it refuses `withdraw` (`ReviewStatus.WITHDRAWN`) so a withdrawal can never be recorded without its consent metadata and `WithdrawalAuditRecord` (ADR-0052).
 
 ### 2. Downstream export barrier
 - `export_batch_to_longitudinal()` strictly refuses or excludes any submission marked `WITHDRAWN` or carrying `consent.withdrawn == True`.
+- **Withdrawal is terminal.** Once consent is withdrawn, every review action is refused with a `SecurityError` (the API reports it as `409 CONSENT_WITHDRAWN`). No later `approve`, `reject`, `quarantine` or `pending_review` decision can overwrite the withdrawal, and the audit report's `review_status_counts` and `withdrawn_submissions` stay mutually consistent. A repeated withdrawal is idempotent: it keeps the original `withdrawn_at` and appends its own audit record.
 - `review_batch(action=ReviewStatus.APPROVED)` raises `SecurityError` if an operator attempts to approve a withdrawn submission.
 
 ### 3. Procedure for already-exported data
@@ -247,7 +249,7 @@ To prevent severe class imbalance and cohort starvation, participant recruitment
    python -m railconfirm.data prospective audit data/prospective/batch_001.json
    ```
 
-4. **Record human operator approval**:
+4. **Record human operator approval** (review actions are `approve`, `reject` and `quarantine` only; withdrawal uses `prospective withdraw` above, ADR-0052):
    ```bash
    python -m railconfirm.data prospective review data/prospective/batch_001.json \
        --action approve \

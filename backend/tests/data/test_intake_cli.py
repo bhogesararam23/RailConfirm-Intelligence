@@ -744,6 +744,66 @@ def test_prospective_cli_template_audit_withdraw_and_dryrun(tmp_path: Path, caps
     assert "withdrawn participant consent" in capsys.readouterr().err
 
 
+def test_prospective_review_has_no_withdrawal_action(tmp_path: Path, capsys):
+    """Withdrawal must go through `prospective withdraw`, not `prospective review`.
+
+    Regression: `review --action withdraw` set the review status to WITHDRAWN via
+    `review_batch`, which left `consent.withdrawn` False and wrote no
+    `WithdrawalAuditRecord`. Two withdrawal routes then produced different evidence
+    for the same participant right, and only one of them was auditable.
+    """
+    batch_path = tmp_path / "review_withdraw_batch.json"
+    main(["prospective", "template", str(batch_path), "--submissions", "1", "--overwrite"])
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit) as exc_info:
+        main(
+            [
+                "prospective",
+                "review",
+                str(batch_path),
+                "--action",
+                "withdraw",
+                "--reviewer",
+                "lead_op",
+                "--rationale",
+                "Attempting withdrawal through the review command.",
+            ]
+        )
+    assert exc_info.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err
+
+    unchanged = ProspectiveBatch.load(batch_path)
+    sub = unchanged.submissions[0]
+    assert sub.review_status == ReviewStatus.PENDING_REVIEW
+    assert sub.consent.withdrawn is False
+    assert unchanged.withdrawal_log == []
+
+    # The dedicated subcommand is the supported route and records the audit evidence.
+    assert (
+        main(
+            [
+                "prospective",
+                "withdraw",
+                str(batch_path),
+                "--submission-id",
+                sub.submission_id,
+                "--reason",
+                "Participant withdrew consent.",
+                "--operator",
+                "privacy_officer",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    withdrawn = ProspectiveBatch.load(batch_path)
+    assert withdrawn.submissions[0].review_status == ReviewStatus.WITHDRAWN
+    assert withdrawn.submissions[0].consent.withdrawn is True
+    assert len(withdrawn.withdrawal_log) == 1
+
+
 def test_prospective_cli_verify_export_and_reconcile(tmp_path: Path, capsys):
     import json
 

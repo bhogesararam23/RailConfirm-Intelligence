@@ -12,7 +12,11 @@ from railconfirm.data.operator import (
     OperatorService,
     OperatorWorkspace,
 )
-from railconfirm.data.prospective import ProspectiveBatch, ReviewStatus
+from railconfirm.data.prospective import (
+    ProspectiveBatch,
+    ReviewStatus,
+    validate_prospective_batch,
+)
 from railconfirm.domain.exceptions import DatasetValidationError, SecurityError
 
 
@@ -515,3 +519,91 @@ def test_concurrent_review_and_withdrawal_are_consistent(tmp_path: Path) -> None
     summary = service.inspect_batch("BATCH_CONCURRENT_MIX").summary
     assert summary.approved_count == 4
     assert summary.withdrawn_count == 4
+
+
+def test_review_submission_cannot_supersede_a_withdrawal(tmp_path: Path) -> None:
+    """The operator service inherits the terminal-withdrawal invariant.
+
+    Regression: ``review_submission`` delegated every action to ``review_batch``,
+    whose guards covered only approval, so an operator could reject or quarantine a
+    participant's withdrawn submission and desynchronise the review-status counts
+    from the withdrawal accounting the workbench displays.
+    """
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    service.seed_synthetic_fixture("BATCH_WITHDRAWN_REVIEW")
+    inspection = service.inspect_batch("BATCH_WITHDRAWN_REVIEW")
+    sub_id = inspection.submissions[0]["submission_id"]
+
+    service.withdraw_submission(
+        "BATCH_WITHDRAWN_REVIEW",
+        submission_id=sub_id,
+        reason="Participant withdrew consent.",
+        operator="privacy_officer",
+    )
+
+    for action in ("rejected", "quarantined", "pending_review"):
+        with pytest.raises(SecurityError, match="participant consent was withdrawn"):
+            service.review_submission(
+                "BATCH_WITHDRAWN_REVIEW",
+                submission_id=sub_id,
+                action=action,
+                reviewer="operator_alpha",
+                rationale="Attempting to supersede the withdrawal.",
+            )
+
+    after = service.inspect_batch("BATCH_WITHDRAWN_REVIEW")
+    target = next(s for s in after.submissions if s["submission_id"] == sub_id)
+    assert target["review_status"] == "withdrawn"
+    assert after.summary.withdrawn_count == 1
+    assert after.summary.rejected_count == 0
+    assert after.summary.quarantined_count == 0
+    assert len(after.withdrawal_log) == 1
+
+    # The persisted governance audit agrees with the workbench summary.
+    persisted = ProspectiveBatch.load(Path(after.summary.file_path))
+    report = validate_prospective_batch(persisted)
+    assert report.review_status_counts["withdrawn"] == 1
+    assert report.review_status_counts["rejected"] == 0
+    assert report.withdrawn_submissions == 1
+
+
+def test_review_submission_refuses_the_withdrawn_action(tmp_path: Path) -> None:
+    """Withdrawal has one route: ``withdraw_submission``, with its audit record.
+
+    Regression: ``review_submission(action="withdrawn")`` marked the review status
+    WITHDRAWN without setting ``consent.withdrawn`` or writing a
+    ``WithdrawalAuditRecord``, so the workbench could report a withdrawn submission
+    with an empty withdrawal log.
+    """
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    service.seed_synthetic_fixture("BATCH_WITHDRAWN_ACTION")
+    inspection = service.inspect_batch("BATCH_WITHDRAWN_ACTION")
+    sub_id = inspection.submissions[0]["submission_id"]
+
+    with pytest.raises(DatasetValidationError, match="not a review action"):
+        service.review_submission(
+            "BATCH_WITHDRAWN_ACTION",
+            submission_id=sub_id,
+            action="withdrawn",
+            reviewer="operator_alpha",
+            rationale="Withdrawing through the review endpoint.",
+        )
+
+    after = service.inspect_batch("BATCH_WITHDRAWN_ACTION")
+    target = next(s for s in after.submissions if s["submission_id"] == sub_id)
+    assert target["review_status"] == "pending_review"
+    assert after.summary.withdrawn_count == 0
+    assert after.withdrawal_log == []
+
+    # The dedicated withdrawal route still works and records the audit evidence.
+    result = service.withdraw_submission(
+        "BATCH_WITHDRAWN_ACTION",
+        submission_id=sub_id,
+        reason="Participant withdrew consent.",
+        operator="privacy_officer",
+    )
+    assert result.submission_id == sub_id
+    recorded = service.inspect_batch("BATCH_WITHDRAWN_ACTION")
+    assert recorded.summary.withdrawn_count == 1
+    assert len(recorded.withdrawal_log) == 1
+    assert recorded.withdrawal_log[0]["submission_id"] == sub_id

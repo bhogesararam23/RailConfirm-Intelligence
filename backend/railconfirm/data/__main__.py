@@ -187,11 +187,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="simulate withdrawal without writing changes",
     )
 
-    p_review = p_subs.add_parser("review", help="record human operator review decision")
-    p_review.add_argument("batch", type=Path, help="path to prospective batch JSON")
-    p_review.add_argument(
-        "--action", choices=["approve", "reject", "quarantine", "withdraw"], required=True
+    p_review = p_subs.add_parser(
+        "review",
+        help="record human operator review decision (withdrawal has its own subcommand)",
     )
+    p_review.add_argument("batch", type=Path, help="path to prospective batch JSON")
+    p_review.add_argument("--action", choices=["approve", "reject", "quarantine"], required=True)
     p_review.add_argument("--reviewer", required=True, help="name or ID of human reviewer")
     p_review.add_argument("--rationale", required=True, help="explanation for review decision")
     p_review.add_argument(
@@ -595,7 +596,6 @@ def _prospective(args: argparse.Namespace) -> int:
             "approve": ReviewStatus.APPROVED,
             "reject": ReviewStatus.REJECTED,
             "quarantine": ReviewStatus.QUARANTINED,
-            "withdraw": ReviewStatus.WITHDRAWN,
         }
         target_action = action_map[args.action]
 

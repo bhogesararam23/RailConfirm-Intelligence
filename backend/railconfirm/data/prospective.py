@@ -736,9 +736,19 @@ def review_batch(
 ) -> None:
     """Apply an operator review decision across all or a specific submission in a batch.
 
+    Withdrawal is not a review decision. `ReviewStatus.WITHDRAWN` is refused here
+    because a review records a status change only: it cannot write the consent
+    evidence (`consent.withdrawn`, `consent.withdrawn_at`, `consent.withdrawal_reason`)
+    or append the `WithdrawalAuditRecord` that `withdraw_submission()` produces.
+    Accepting it here created a second representation of withdrawal that no export
+    or lineage check could audit.
+
+    A submission whose consent was withdrawn is terminal: every action is refused so
+    the participant's withdrawal cannot be overwritten by a later review decision.
+
     Args:
         batch: The prospective batch being reviewed.
-        action: The target ReviewStatus (APPROVED, REJECTED, QUARANTINED, WITHDRAWN).
+        action: The target ReviewStatus (APPROVED, REJECTED, QUARANTINED).
         reviewer: Identifier of the human operator or authority.
         rationale: Durable explanation for the review decision.
         submission_id: Optional ID to restrict review to a single submission.
@@ -747,6 +757,11 @@ def review_batch(
         raise DatasetValidationError("Review action requires a named human reviewer.")
     if not rationale.strip():
         raise DatasetValidationError("Review action requires a non-empty rationale.")
+    if action == ReviewStatus.WITHDRAWN:
+        raise DatasetValidationError(
+            "Consent withdrawal is not a review action; call withdraw_submission() so consent "
+            "metadata and the withdrawal audit log are recorded."
+        )
 
     targets = (
         [s for s in batch.submissions if s.submission_id == submission_id]
@@ -758,16 +773,19 @@ def review_batch(
             f"Submission '{submission_id}' not found in prospective batch '{batch.batch_id}'."
         )
 
+    for sub in targets:
+        if sub.consent.withdrawn or sub.review_status == ReviewStatus.WITHDRAWN:
+            raise SecurityError(
+                f"Cannot review submission '{sub.submission_id}' because participant consent was withdrawn. "
+                "Withdrawal is terminal and cannot be superseded by a review decision."
+            )
+
     if action == ReviewStatus.APPROVED:
         for sub in targets:
             violations = scan_for_personal_data(sub.to_dict())
             if violations:
                 raise SecurityError(
                     f"Cannot approve prospective submission '{sub.submission_id}' with unresolved personal data: {violations}"
-                )
-            if sub.consent.withdrawn or sub.review_status == ReviewStatus.WITHDRAWN:
-                raise SecurityError(
-                    f"Cannot approve submission '{sub.submission_id}' because participant consent was withdrawn."
                 )
             if sub.review_status == ReviewStatus.QUARANTINED:
                 raise DatasetValidationError(
@@ -1140,8 +1158,12 @@ def validate_prospective_batch(batch: ProspectiveBatch) -> ProspectiveAuditRepor
     # Decoupled 8 governance dimensions
     is_structurally_valid = len(errors) == 0
     is_privacy_clean = len(pii_violations) == 0
+    # The permitted set has one definition (PERMITTED_CONSENT_BASES, enforced by
+    # ConsentMetadata). A second copy here drifted from it: it accepted a basis the
+    # schema refuses and rejected `institutional_research_agreement`, which
+    # docs/data/DATA_CONTRACT.md documents as permitted.
     is_consent_valid = len(batch.submissions) > 0 and all(
-        s.consent.consent_basis in {"explicit_opt_in", "user_initiated_submission", "research_partner_authorized"}
+        s.consent.consent_basis in PERMITTED_CONSENT_BASES
         and s.consent.notice_version == DEFAULT_NOTICE_VERSION
         for s in batch.submissions
     )

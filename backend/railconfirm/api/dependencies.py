@@ -49,9 +49,13 @@ def require_local_operator(request: Request) -> None:
 
     client_host = request.client.host if request.client else ""
     if client_host not in LOCAL_HOSTS:
+        # ADR-0050 names this refusal `LOCAL_OPERATOR_REQUIRED`, and that is the code
+        # documented in the API contract and privacy policy. The implementation had
+        # drifted to a second spelling, so clients implementing the published contract
+        # could not match it.
         raise ApiProblem(
             status_code=403,
-            code="NON_LOCAL_ACCESS_FORBIDDEN",
+            code="LOCAL_OPERATOR_REQUIRED",
             message=f"Operator access forbidden from non-local host: '{client_host}'. The operator workbench is strictly local-only.",
         )
 
