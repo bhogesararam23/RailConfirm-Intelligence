@@ -40,7 +40,7 @@ from railconfirm.domain.prediction import (
     TARGET_DEFINITIONS,
 )
 from railconfirm.domain.validation import ReasonCode
-from railconfirm.inference.engine import InferenceEngine
+from railconfirm.inference.engine import DEMONSTRATION_NOTICE, InferenceEngine
 from railconfirm.storage.predictions import PredictionStorageError, PredictionStore
 
 logger = logging.getLogger(__name__)
@@ -204,6 +204,8 @@ async def predict_manual(
         created_at=prediction.created_at,
         model_version=prediction.model_version,
         registry_status=resolution.status.value,
+        is_demonstration=prediction.is_demonstration,
+        demonstration_notice=DEMONSTRATION_NOTICE if prediction.is_demonstration else None,
         feature_schema_version=prediction.feature_schema_version,
         evidence_coverage=prediction.evidence_coverage,
         is_supported=any(p.is_supported for p in passenger_responses),

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 from typing import Any
 
 import pandas as pd
@@ -282,6 +283,12 @@ def _parse_iso_date(value: object) -> pd.Timestamp | None:
     text = str(value).strip()
     if not text or text.lower() in MISSING_TOKENS:
         return None
+    return _parse_iso_text(text)
+
+
+@lru_cache(maxsize=8192)
+def _parse_iso_text(text: str) -> pd.Timestamp | None:
+    """Parse one date string. Cached: a dataset repeats a few hundred dates per column."""
     try:
         return pd.Timestamp(pd.to_datetime(text, format="%Y-%m-%d"))
     except (ValueError, TypeError):

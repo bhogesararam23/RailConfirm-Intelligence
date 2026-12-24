@@ -481,6 +481,10 @@ class PredictionRecord:
     evidence_coverage: str = "insufficient"
     limitations: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    is_demonstration: bool = False
+    """True when a demonstration server answered this request (ADR-0053).
+
+    Every number on such a record comes from generated rows."""
 
     def __post_init__(self) -> None:
         ensure_aware(self.prediction_at, "prediction_at")

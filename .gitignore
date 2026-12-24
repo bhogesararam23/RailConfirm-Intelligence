@@ -78,3 +78,6 @@ smoke-logs/
 # Research pipeline outputs
 reports/
 experiments/
+
+# Synthetic demonstration output (ADR-0053): rebuilt by `python -m railconfirm.demo build`
+data/demo/
