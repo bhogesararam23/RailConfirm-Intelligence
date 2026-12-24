@@ -15,9 +15,9 @@ is reachable only after a request that asked to be kept.
 
 Nothing here has been validated against real predictions, because the backend
 produces none yet: no dataset has been approved and no model artifact is promoted,
-so a real request returns an abstention. The supported-number path was exercised
-locally against a temporary synthetic artifact to confirm the rendering, and that
-artifact was deleted afterwards.
+so a real request returns an abstention. To see the page with numbers, run
+`python scripts/run_local.py --demo` from the repository root. Those figures come from
+generated bookings and are labelled on every page (ADR-0053).
 
 ## Requirements
 
@@ -47,9 +47,13 @@ npm run type-check  # tsc --noEmit
 npm run lint        # next lint
 npm test            # vitest run — unit and contract tests
 npm run build       # production build
+npm run test:e2e    # Playwright; starts its own servers
 ```
 
 CI runs all of the above.
+
+If a Chromium is already installed and Playwright cannot download its own, set
+`PLAYWRIGHT_CHROMIUM_PATH` to it before `npm run test:e2e`.
 
 ## Environment variables
 

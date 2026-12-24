@@ -37,6 +37,7 @@ This boundary does not mean research agents may never browse websites. Agent-ass
 
 ## Configuration and offline behavior
 
+- `python scripts/run_local.py` starts the whole application on loopback. The package installs on the first run need a registry or a warm cache; after that nothing leaves the machine. `--demo` serves labelled figures from generated bookings (ADR-0053).
 - The default app path should not require external credentials.
 - Missing local dataset/model artifacts should return a clear setup or unsupported state.
 - Tests must use fixtures or explicitly configured local data.

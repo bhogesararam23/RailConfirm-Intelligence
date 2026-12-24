@@ -1,6 +1,7 @@
 # ADR-0011: Provenance-gated baseline fitting and target-event evaluation
 
-- **Status:** Accepted
+- **Status:** Accepted. ADR-0053 reverses one rejected alternative, the labelled demo mode,
+  for servers started in demonstration mode. Everything else here stands.
 - **Date:** 2026-10-23
 - **Decision owner:** Project maintainer
 - **Related:** ADR-0003, ADR-0004, ADR-0005, ADR-0007, ADR-0009, `docs/research/EVALUATION_PROTOCOL.md`, `backend/railconfirm/training/`

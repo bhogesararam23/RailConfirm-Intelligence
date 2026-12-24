@@ -4,9 +4,23 @@ An evidence-driven Indian Railways ticket confirmation probability predictor for
 
 RailConfirm is developed as both an open research project and a web application. The goal is not to produce a percentage that looks arbitrarily precise; the goal is to estimate meaningful probabilities, evaluate them against real outcomes, and be transparent about where the model does and does not have sufficient evidence.
 
-> **Current status:** A local-first application core exists and is tested — FastAPI backend, Next.js frontend, domain contracts, a dataset intake pipeline whose training gate enforces **technical eligibility** and passes on only validated rows, reproducible baseline fitting with target-event scoring, **rolling-origin evaluation** and **frozen-artifact decay** across successive horizons, dependent group outcome distributions with queue-clearing bounds, an opt-in logistic **calibration** layer measured on a locked test, **two estimators** — the cohort frequency table and a cohort model that also reads the as-of queue position — a **paired model comparison** that decides between them only on the locked period, a validated model registry, opt-in prediction history, and a **deterministic offline synthetic rehearsal** of the prospective collection lifecycle (ADR-0049), and a **local operator workbench** for prospective-batch governance (ADR-0050) hardened against accidental data destruction, path escape and partial privacy enforcement (ADR-0051), with **terminal participant withdrawal over one audited route** (ADR-0052); 1,352 backend tests at 92.66% coverage, green locally. **No prediction is produced yet and nothing has been validated against real railway data,** because no candidate dataset has cleared the intake checklist and no artifact is promoted. The system therefore returns a structured abstention (`no_trained_model`, `registry_status: no_active_version`) to every request, which is the intended behaviour rather than a placeholder. The frontend is written against the shipped contract, with 149 tests and 10 Playwright browser E2E tests, and CI runs five jobs verifying backend lint/typing/coverage, frontend build/tests, full-stack socket smoke (ADR-0027), browser user journeys (ADR-0041), and repository hygiene; see `docs/PROJECT_STATUS.md`. External live data integrations remain planned core capabilities in roadmap Phases 8–10 (ADR-0008).
+> **Current status:** A local-first application core exists and is tested — FastAPI backend, Next.js frontend, domain contracts, a dataset intake pipeline whose training gate enforces **technical eligibility** and passes on only validated rows, reproducible baseline fitting with target-event scoring, **rolling-origin evaluation** and **frozen-artifact decay** across successive horizons, dependent group outcome distributions with queue-clearing bounds, an opt-in logistic **calibration** layer measured on a locked test, **two estimators** — the cohort frequency table and a cohort model that also reads the as-of queue position — a **paired model comparison** that decides between them only on the locked period, a validated model registry, opt-in prediction history, and a **deterministic offline synthetic rehearsal** of the prospective collection lifecycle (ADR-0049), and a **local operator workbench** for prospective-batch governance (ADR-0050) hardened against accidental data destruction, path escape and partial privacy enforcement (ADR-0051), with **terminal participant withdrawal over one audited route** (ADR-0052); 1,393 backend tests at 92.83% coverage, green locally. A **labelled synthetic demonstration** (ADR-0053) shows the whole path working on generated bookings. **No real prediction is produced yet and nothing has been validated against real railway data,** because no candidate dataset has cleared the intake checklist and no artifact is promoted. Outside demonstration mode the system therefore returns a structured abstention (`no_trained_model`, `registry_status: no_active_version`) to every request, which is the intended behaviour rather than a placeholder. The frontend is written against the shipped contract, with 158 tests and 15 Playwright browser E2E tests, and CI runs five jobs verifying backend lint/typing/coverage, frontend build/tests, full-stack socket smoke (ADR-0027), browser user journeys (ADR-0041), and repository hygiene; see `docs/PROJECT_STATUS.md`. External live data integrations remain planned core capabilities in roadmap Phases 8–10 (ADR-0008).
 
-## Quickstart (Local Development)
+## Run it
+
+With **Python 3.11+** and **Node.js 20+** installed, from the repository root:
+
+```bash
+python scripts/run_local.py --demo
+```
+
+The first run installs both halves, generates the demonstration data and starts everything. Open <http://127.0.0.1:3000>, choose a preset and press **Request estimate**. Ctrl-C stops both servers. If a port is taken, add `--frontend-port` or `--backend-port`.
+
+**The demonstration's numbers are invented.** They come from computer-generated bookings, and every page, figure and stored report says so. They show how the software works and say nothing about real trains (ADR-0053).
+
+Without `--demo` you get the real product as it stands: it accepts a booking and explains why it cannot estimate it yet, because no real dataset has been approved.
+
+## Development setup
 
 ### Prerequisites
 
@@ -25,7 +39,7 @@ source .venv/bin/activate       # On Linux/macOS
 
 pip install -e ".[dev]"
 
-# Test suite (1289 tests, no live API dependencies) with coverage floor
+# Test suite (1393 tests, no live API dependencies) with coverage floor
 pytest tests/ --cov=railconfirm --cov-fail-under=90
 
 # Lint and type-check, both configured in pyproject.toml
@@ -47,8 +61,8 @@ cd frontend
 npm ci
 npm run type-check
 npm run lint
-npm test                        # 147 tests, no backend needed; the live cross-stack suite has its own command (section 4)
-npm run test:e2e                # 10 Playwright real-browser E2E user journey tests
+npm test                        # 158 tests, no backend needed; the live cross-stack suite has its own command (section 4)
+npm run test:e2e                # 15 Playwright real-browser E2E user journey tests
 npm run dev
 ```
 
@@ -90,11 +104,12 @@ an abstention, a field-level refusal, the same-day horizon refusal, the store / 
 list / delete round trip, a PNR-shaped id, an unrouted path and the CORS preflight, then
 starts the production build on `127.0.0.1:3010` and fetches its pages. It also asserts
 that the built bundle names the backend it just started, and runs
-`npm run test:live` — the client's own `src/lib/api.ts` against that server.
+`npm run test:live` — the client's own `src/lib/api.ts` against that server. A second server
+on `127.0.0.1:8011` runs the synthetic demonstration, and both targets must answer with every
+label in place (`--skip-demo` leaves it out).
 
-What it does not do: no browser runs, so the pages are checked for content only and a
-JavaScript-only failure would still pass; and with no promoted artifact every prediction
-must abstain, so this says nothing about railway accuracy.
+What it does not do: no browser runs here, so interaction is covered by `npm run test:e2e`
+instead. No real artifact is promoted, so nothing in it says anything about railway accuracy.
 
 ### 5. Fitting and evaluation
 

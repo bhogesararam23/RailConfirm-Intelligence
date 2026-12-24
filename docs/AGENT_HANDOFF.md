@@ -6,7 +6,7 @@ This is the fastest safe entry point for a new coding agent working on this repo
 
 RailConfirm Intelligence estimates final reservation outcomes for Indian Railways WL/RAC tickets: passenger-level probabilities and, where evidence supports it, group-level outcomes such as all passengers CNF.
 
-The repository now contains a **working local-first application core**: a FastAPI backend, a Next.js frontend, a dataset intake pipeline, and a model registry. It contains **no approved dataset, no trained model and no evaluation results**, so every prediction currently returns a structured abstention. That is the designed behaviour, not a stub.
+The repository now contains a **working local-first application core**: a FastAPI backend, a Next.js frontend, a dataset intake pipeline, and a model registry. It contains **no approved dataset, no trained model and no evaluation results**, so every prediction from an ordinary server returns a structured abstention. That is the designed behaviour, not a stub. `python scripts/run_local.py --demo` runs the whole product on generated bookings, labelled as synthetic everywhere (ADR-0053).
 
 Do not assume any of the following exist, because none do: an accuracy figure, a calibration fitted on real data, an approved dataset, a promoted artifact, a deployment, or a live data provider. Opt-in local prediction history exists (ADR-0012): kept reports can be listed and deleted individually (ADR-0015). History is disabled by default.
 
@@ -16,7 +16,7 @@ Do not assume any of the following exist, because none do: an accuracy figure, a
 |---|---|---|
 | Domain contracts, status mapping v1.1.0, temporal integrity rules, abstention reasons, API contract and error envelope (including unrouted paths), dataset loader/validator/manifest/verification, a training gate that enforces **technical eligibility** and passes on only validated rows, chronological splitting, **rolling-origin evaluation with per-cutoff refitting**, **frozen-artifact decay across successive horizons (ADR-0018)**, **paired baseline-vs-candidate comparison judged on the locked period with a pre-declared exact sign test (ADR-0021, ADR-0039)**, one shared as-of status rule across fit/score/serve, **two estimators behind one response shape, with a second artifact format and load-time estimator/format/band agreement (ADR-0020)**, artifact registry with promotion gate and load-time cohort-contract check, baseline fitting and target-event evaluation with deterministic reports, **logistic calibration fitted on the validation partition, embedded only when it strictly improves it and always measured on the locked test (ADR-0017)**, **subgroup calibration measured per segment with a row floor on the claim (ADR-0019)**, opt-in prediction history with list and per-row deletion, **group outcome distribution & queue-clearing bounds (ADR-0016)**, **group-event scoring in scorecards**, a deterministic offline synthetic lifecycle rehearsal (`prospective rehearsal`, ADR-0049) reporting a fail-closed per-gate readiness result, frontend written and tested against the shipped contract, CI | Historical-frequency baseline and the cohort-position estimator (neither ever loaded with real data), the training and evaluation pipeline (never run on approved data), calibration (fitted only on labelled synthetic rows, so no railway probability has ever been corrected), frozen-artifact decay (the ordering is measurable now, but only ever over synthetic periods), group outcomes (Poisson-binomial baseline and queue bounds, never evaluated on real multi-passenger data), prediction history (never enabled by default, so untested against concurrent real users) | A per-segment calibration correction, empirical copula/correlation group model, label feedback on stored reports, approved dataset, promoted artifact |
 
-1,352 backend tests, 149 frontend tests, 10 Playwright real-browser E2E tests, 11 live cross-stack socket checks behind `python scripts/smoke_full_stack.py`. CI runs five jobs, including full-stack socket smoke and headless Playwright Chromium E2E (ADR-0027, ADR-0041). These counts were last verified locally on the ADR-0052 working tree; the last recorded push was ADR-0051 on `main` — re-check CI rather than trust this line.
+1,393 backend tests, 158 frontend tests, 15 Playwright real-browser E2E tests, 12 live cross-stack socket checks behind `python scripts/smoke_full_stack.py`. CI runs five jobs, including full-stack socket smoke and headless Playwright Chromium E2E (ADR-0027, ADR-0041). These counts were last verified locally on the ADR-0053 working tree — re-check CI rather than trust this line.
 
 ## Read first
 
@@ -57,7 +57,8 @@ not the thing you changed, and `RAILCONFIRM_SMOKE_LOG_DIR` keeps the server logs
 `npm test` excludes `src/lib/__tests__/liveApi.test.ts` on purpose — that file needs a
 server, and it refuses to run rather than skipping.
 
-Run the app locally: `uvicorn railconfirm.api.app:app --port 8000` from `backend/`, then
+Run the app locally with `python scripts/run_local.py` (add `--demo` for labelled synthetic
+figures, `--frontend-port` if 3000 is taken). To start the halves by hand: `uvicorn railconfirm.api.app:app --port 8000` from `backend/`, then
 `npm run dev` from `frontend/`. The backend allows CORS only from origins listed in
 `RAILCONFIRM_CORS_ALLOWED_ORIGINS`; `:3000` is the default and is a Grafana on the
 maintainer's machine, so pick a different frontend port and list that origin. The frontend
@@ -132,6 +133,7 @@ In order, based on the actual repository:
 - Do not claim group outcomes from independent multiplication as validated.
 - Show a structured abstention when no validated model or source is available; never return `200 OK` with a fabricated probability.
 - Keep synthetic fixtures labelled and out of any real-world performance claim.
+- Demonstration mode is a separate registry state, never `ready` (ADR-0053). Do not let one server mix demonstration and real artifacts, do not drop a label from any surface that shows a figure, and do not grant the demonstration permission from the artifact file.
 - Do not make storage happen by one switch. A report is kept only when the server enables history *and* the request asks; do not default `RAILCONFIRM_PERSIST_PREDICTIONS` on, do not store by default in tests that a reader might mistake for the product, and never widen `DENIED_KEYS` without a recorded privacy decision.
 - Update the changelog and session log; create a sequential ADR for material decisions.
 - Prefer meaningful commits; never manufacture commit count.
