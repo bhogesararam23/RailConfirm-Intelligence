@@ -10,7 +10,10 @@ What it does
    / reopen / list / delete.
 3. Fetches pages from a production frontend build (`next start`) created against that
    exact backend origin, and checks the built client bundle names it.
-4. Runs the frontend's live contract suite (`npm run test:live`) against the running
+4. Builds the synthetic demonstration and starts a second backend on it, and checks that
+   every answer carries its synthetic labels and that health still reports no validated
+   model (ADR-0053).
+5. Runs the frontend's live contract suite (`npm run test:live`) against the running
    backend, so the client's own request-building code is what the server answers.
 
 What this proves, and what it does not
@@ -21,13 +24,15 @@ What this proves, and what it does not
 * Does not prove: page interaction. No browser runs, so the rendered HTML is checked
   for content only. A JavaScript-only failure would still pass.
 * Says nothing about railway accuracy. With no promoted artifact every prediction must
-  abstain, and the check asserts that it does. Synthetic and empty-state paths only.
+  abstain, and the check asserts that it does. The demonstration's numbers come from
+  generated rows, and only their labels and their coherence are checked.
 
 Usage
 -----
     python scripts/smoke_full_stack.py                 # backend + frontend + client suite
     python scripts/smoke_full_stack.py --skip-frontend # backend + client suite
     python scripts/smoke_full_stack.py --skip-client   # backend + frontend only
+    python scripts/smoke_full_stack.py --skip-demo     # leave the demonstration out
 
 The frontend steps need `npm ci` and `npm run build` in `frontend/` first, with
 `NEXT_PUBLIC_API_URL` naming the backend this script starts. Set
@@ -61,10 +66,12 @@ FRONTEND_DIR = REPO_ROOT / "frontend"
 
 DEFAULT_BACKEND_PORT = 8010
 DEFAULT_FRONTEND_PORT = 3010
+DEFAULT_DEMO_PORT = 8011
 
 BACKEND_START_TIMEOUT = 60.0
 FRONTEND_START_TIMEOUT = 120.0
 CLIENT_SUITE_TIMEOUT = 300.0
+DEMO_BUILD_TIMEOUT = 300.0
 
 ROUTE_NOT_FOUND = "/v1/nothing-routes-here"
 
@@ -241,7 +248,15 @@ def require_free_port(port: int) -> None:
             ) from exc
 
 
-def start_backend(port: int, storage_dir: Path, frontend_port: int, log_dir: Path) -> Server:
+def start_backend(
+    port: int,
+    storage_dir: Path,
+    frontend_port: int,
+    log_dir: Path,
+    *,
+    name: str = "backend",
+    extra_env: dict[str, str] | None = None,
+) -> Server:
     env = os.environ.copy()
     env.update(
         {
@@ -254,6 +269,7 @@ def start_backend(port: int, storage_dir: Path, frontend_port: int, log_dir: Pat
             "RAILCONFIRM_CORS_ALLOWED_ORIGINS": json.dumps([f"http://127.0.0.1:{frontend_port}"]),
             "RAILCONFIRM_LOG_LEVEL": "WARNING",
             "PYTHONUNBUFFERED": "1",
+            **(extra_env or {}),
         }
     )
     command = [
@@ -268,9 +284,37 @@ def start_backend(port: int, storage_dir: Path, frontend_port: int, log_dir: Pat
         "--log-level",
         "warning",
     ]
-    server = _spawn("backend", command, cwd=BACKEND_DIR, env=env, log_dir=log_dir)
+    server = _spawn(name, command, cwd=BACKEND_DIR, env=env, log_dir=log_dir)
     wait_until_answering(f"http://127.0.0.1:{port}/v1/health", timeout=BACKEND_START_TIMEOUT, server=server)
     return server
+
+
+def start_demo_backend(port: int, frontend_port: int, log_dir: Path) -> Server:
+    """Build the demonstration into the log workspace and serve it."""
+    demo_dir = log_dir / "demo"
+    result = subprocess.run(
+        [sys.executable, "-m", "railconfirm.demo", "build", "--out", str(demo_dir)],
+        cwd=str(BACKEND_DIR),
+        capture_output=True,
+        timeout=DEMO_BUILD_TIMEOUT,
+        check=False,
+    )
+    if result.returncode != 0:
+        output = (result.stdout + result.stderr).decode("utf-8", errors="replace")
+        raise SmokeFailure(f"the demonstration did not build:\n{output[-2000:]}")
+    return start_backend(
+        port,
+        log_dir / "demo-storage",
+        frontend_port,
+        log_dir,
+        name="demo-backend",
+        extra_env={
+            "RAILCONFIRM_DEMO_MODE": "true",
+            "RAILCONFIRM_MODELS_DIR": str(demo_dir / "models"),
+            "RAILCONFIRM_ACTIVE_MODEL_VERSION": "demo_v1",
+            "RAILCONFIRM_ACTIVE_MODEL_VERSION_CNF_OR_RAC": "demo_v1_cnf_or_rac",
+        },
+    )
 
 
 def start_frontend(port: int, backend_url: str, log_dir: Path) -> Server:
@@ -454,6 +498,33 @@ def check_cors_allows_the_frontend_origin(base: str, origin: str) -> None:
     expect(allowed == origin, f"the preflight allowed {allowed!r}, not {origin!r}")
 
 
+def check_demonstration(base: str) -> None:
+    """The demonstration answers, and nothing it says can pass for a real estimate."""
+    health = http("GET", f"{base}/v1/health").json()
+    expect(health["demonstration_mode"] is True, "the demonstration server did not say so")
+    expect(health["model_available"] is False, "a demonstration was reported as a validated model")
+    expect(health["registry_status"] == "demonstration", f"registry was {health['registry_status']}")
+
+    for target, version in (
+        ("final_chart_cnf", "demo_v1"),
+        ("final_chart_cnf_or_rac", "demo_v1_cnf_or_rac"),
+    ):
+        reply = http("POST", f"{base}/v1/predictions/manual", {**booking(), "target": target})
+        expect(reply.status == 200, f"{target} answered {reply.status}: {reply.text()[:400]}")
+        report = reply.json()
+        expect(report["evidence_coverage"] == "sufficient", f"{target} did not answer both passengers")
+        expect(report["is_demonstration"] is True, f"{target} was not marked as a demonstration")
+        expect(report["model_version"] == version, f"{target} was answered by {report['model_version']}")
+        expect(report["registry_status"] == "demonstration", f"registry was {report['registry_status']}")
+        expect("SYNTHETIC" in (report["demonstration_notice"] or ""), "the notice did not say synthetic")
+        expect("SYNTHETIC" in report["limitations"][0], "the first limitation did not say synthetic")
+        for outcome in report["passenger_outcomes"]:
+            expect("synthetic=true" in outcome["basis"], "a basis did not say synthetic")
+            total = sum(outcome[f"p_{name}"] for name in ("cnf", "rac", "wl", "cancelled", "other"))
+            expect(abs(total - 1.0) < 1e-3, f"a distribution summed to {total}")
+        expect(report["group_outcome"]["is_supported"] is True, "the group was not answered")
+
+
 def check_frontend_pages(base: str) -> None:
     pages = {
         "/": "Railway confirmation likelihood",
@@ -523,6 +594,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="skip the frontend's live contract suite (npm run test:live)",
     )
+    parser.add_argument("--demo-port", type=int, default=DEFAULT_DEMO_PORT)
+    parser.add_argument(
+        "--skip-demo",
+        action="store_true",
+        help="skip building and checking the synthetic demonstration",
+    )
     return parser
 
 
@@ -539,6 +616,8 @@ def main(argv: list[str] | None = None) -> int:
         require_free_port(args.backend_port)
         if not args.skip_frontend:
             require_free_port(args.frontend_port)
+        if not args.skip_demo:
+            require_free_port(args.demo_port)
 
         backend = start_backend(args.backend_port, storage_dir, args.frontend_port, log_dir)
         try:
@@ -562,6 +641,12 @@ def main(argv: list[str] | None = None) -> int:
             check_pnr_shaped_id_is_not_a_lookup(backend_url)
             check_unrouted_path_uses_the_envelope(backend_url)
             check_cors_allows_the_frontend_origin(backend_url, frontend_origin)
+
+            if not args.skip_demo:
+                checks.append("demonstration: both targets answer, labelled synthetic throughout")
+                demo = start_demo_backend(args.demo_port, args.frontend_port, log_dir)
+                with running(demo):
+                    check_demonstration(f"http://127.0.0.1:{args.demo_port}")
 
             if not args.skip_client:
                 checks.append("client: the real frontend module against this backend")
@@ -593,8 +678,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nFull-stack smoke passed: {len(checks)} checks.")
     print(
         "Scope: both processes started and answered over TCP; the client module talked to "
-        "the live server. No browser ran, no model was promoted, and nothing here says "
-        "anything about railway prediction accuracy."
+        "the live server. No browser ran, no real model was promoted, any demonstration figure "
+        "came from generated rows, and nothing here says anything about railway accuracy."
     )
     return 0
 
