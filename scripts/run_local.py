@@ -242,8 +242,49 @@ def wait_for(url: str, process: subprocess.Popen[bytes], name: str) -> None:
     raise SetupError(f"The {name} did not answer {url} within {START_TIMEOUT:.0f} seconds.")
 
 
+def read_health(api: str) -> dict[str, object]:
+    opener = build_opener(ProxyHandler({}))
+    with opener.open(f"{api}/v1/health", timeout=10) as response:
+        body: dict[str, object] = json.load(response)
+    return body
+
+
+def describe_mode(health: dict[str, object]) -> list[str]:
+    """Say what the server reports, not what was asked for.
+
+    The backend also reads the shell and ``.env``, so a run without ``--demo`` may still
+    be a demonstration, or may have an approved model.
+    """
+    if health.get("demonstration_mode"):
+        return ["SYNTHETIC DEMONSTRATION. Any number comes from generated bookings."]
+    if health.get("model_available"):
+        return [f"normal, using approved model {health.get('model_version')}."]
+    return [
+        f"normal. Predictions abstain: no usable model ({health.get('registry_status')}).",
+        "Add --demo to see working predictions from generated data.",
+    ]
+
+
 def interrupt(_signum: int, _frame: object) -> None:
     raise KeyboardInterrupt
+
+
+def stop_signals() -> list[signal.Signals]:
+    """Ctrl-C, a supervisor's stop request, and the terminal being closed."""
+    names = ("SIGINT", "SIGTERM", "SIGHUP")
+    return [getattr(signal, name) for name in names if hasattr(signal, name)]
+
+
+def stop_all(processes: list[subprocess.Popen[bytes]]) -> None:
+    """Stop every server, even if the person presses Ctrl-C again while waiting.
+
+    The servers are in their own sessions, so one that is skipped here keeps its port
+    after this script has gone.
+    """
+    for signum in stop_signals():
+        signal.signal(signum, signal.SIG_IGN)
+    for process in reversed(processes):
+        stop(process)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -267,8 +308,10 @@ def main(argv: list[str] | None = None) -> int:
     api = f"http://127.0.0.1:{args.backend_port}"
     web = f"http://127.0.0.1:{args.frontend_port}"
     processes: list[subprocess.Popen[bytes]] = []
-    # So a stop request from a supervisor cleans up like Ctrl-C does.
-    signal.signal(signal.SIGTERM, interrupt)
+    for signum in stop_signals():
+        # Under nohup a hangup is already ignored, and should stay that way.
+        if signal.getsignal(signum) is not signal.SIG_IGN:
+            signal.signal(signum, interrupt)
     try:
         node = npm = ""
         if not args.api_only:
@@ -292,6 +335,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         processes.append(backend)
         wait_for(f"{api}/v1/health", backend, "backend")
+        health = read_health(api)
         if not args.api_only:
             env = os.environ.copy()
             env.update({"NEXT_PUBLIC_API_URL": api, "NEXT_TELEMETRY_DISABLED": "1"})
@@ -308,11 +352,10 @@ def main(argv: list[str] | None = None) -> int:
         if not args.api_only:
             print(f"  Web page : {web}")
         print(f"  API docs : {api}/docs")
-        if args.demo:
-            print("  Mode     : SYNTHETIC DEMONSTRATION. Numbers come from generated bookings.")
-        else:
-            print("  Mode     : normal. Predictions abstain: no approved model exists yet.")
-            print("             Add --demo to see working predictions from generated data.")
+        first, *rest = describe_mode(health)
+        print(f"  Mode     : {first}")
+        for line in rest:
+            print(f"             {line}")
         print("Press Ctrl-C to stop.", flush=True)
         while all(process.poll() is None for process in processes):
             time.sleep(0.5)
@@ -324,8 +367,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\nCannot run: {exc}", file=sys.stderr)
         return 1
     finally:
-        for process in reversed(processes):
-            stop(process)
+        stop_all(processes)
 
 
 if __name__ == "__main__":

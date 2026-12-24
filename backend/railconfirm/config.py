@@ -119,6 +119,14 @@ class Settings(BaseSettings):
     def _anchor_directories(cls, value: Path) -> Path:
         return anchor_path(value)
 
+    @field_validator("active_model_version_cnf_or_rac", mode="before")
+    @classmethod
+    def _blank_means_unset(cls, value: object) -> object:
+        """``NAME=`` in an env file arrives as an empty string, not as unset."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
     @field_validator("prediction_retention_days", mode="after")
     @classmethod
     def _require_retention_floor(cls, value: int) -> int:

@@ -217,7 +217,9 @@ def log_workspace() -> Iterator[Path]:
     """
     override = os.environ.get("RAILCONFIRM_SMOKE_LOG_DIR")
     if override:
-        path = Path(override)
+        # Absolute, because the servers and the demo build run in other directories and
+        # the backend anchors relative paths to the repository root.
+        path = Path(override).resolve()
         path.mkdir(parents=True, exist_ok=True)
         yield path
         return

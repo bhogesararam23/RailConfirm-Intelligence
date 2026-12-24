@@ -8,6 +8,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import signal
+import subprocess
+import sys
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,7 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from railconfirm.api.app import create_app
-from railconfirm.config import REPO_ROOT, settings
+from railconfirm.config import REPO_ROOT, Settings, settings
 from railconfirm.data.manifest import parse_manifest
 from railconfirm.demo import build as demo_build
 from railconfirm.demo.__main__ import main
@@ -245,6 +250,13 @@ def test_the_second_version_is_read_from_settings(demo, monkeypatch):
     assert ModelRegistry().resolve(CNF_OR_RAC).is_demonstration
 
 
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_a_blank_second_version_means_unset(monkeypatch, blank):
+    # What uncommenting the line in .env.example without a value produces.
+    monkeypatch.setenv("RAILCONFIRM_ACTIVE_MODEL_VERSION_CNF_OR_RAC", blank)
+    assert Settings().active_model_version_cnf_or_rac is None
+
+
 # ── What a client sees ─────────────────────────────────────────────────────────
 
 
@@ -334,3 +346,52 @@ def test_the_launcher_reports_a_busy_port_in_words(launcher):
         holder.listen()
         with pytest.raises(launcher.SetupError, match="already in use.*--backend-port"):
             launcher.require_free_port(holder.getsockname()[1], "--backend-port")
+
+
+@pytest.mark.parametrize(
+    ("health", "expected"),
+    [
+        ({"demonstration_mode": True, "model_available": False}, "SYNTHETIC DEMONSTRATION"),
+        ({"model_available": True, "model_version": "v7"}, "approved model v7"),
+        ({"model_available": False, "registry_status": "no_active_version"}, "abstain"),
+    ],
+)
+def test_the_launcher_describes_the_mode_the_server_reports(launcher, health, expected):
+    assert expected in launcher.describe_mode(health)[0]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+def test_closing_the_terminal_stops_the_launcher_like_ctrl_c(launcher):
+    assert {signal.SIGINT, signal.SIGTERM, signal.SIGHUP} == set(launcher.stop_signals())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+def test_a_second_ctrl_c_still_stops_every_server(launcher):
+    slow_to_stop = (
+        "import signal, sys, time\n"
+        "signal.signal(signal.SIGTERM, lambda *_: (time.sleep(1), sys.exit(0)))\n"
+        "print('up', flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    previous = {signum: signal.getsignal(signum) for signum in launcher.stop_signals()}
+    servers = [
+        subprocess.Popen(
+            [sys.executable, "-c", slow_to_stop], stdout=subprocess.PIPE, start_new_session=True
+        )
+        for _ in range(2)
+    ]
+    again = threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGINT))
+    try:
+        for server in servers:
+            server.stdout.readline()
+        again.start()
+        launcher.stop_all(servers)
+        assert [server.poll() for server in servers] == [0, 0]
+    finally:
+        again.join()
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        for server in servers:
+            server.kill()
+            server.wait()
+            server.stdout.close()
