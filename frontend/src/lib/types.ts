@@ -330,18 +330,19 @@ export interface BatchInspection {
   submissions: Array<{
     submission_id: string;
     pseudonym_group_id: string;
-    train_number: string;
-    journey_date: string;
-    boarding_station: string;
-    destination_station: string;
-    class_code: string;
-    quota_code: string;
-    scheduled_departure_at: string;
+    // Absent once a withdrawal has erased the booking (ADR-0055).
+    train_number?: string;
+    journey_date?: string;
+    boarding_station?: string;
+    destination_station?: string;
+    class_code?: string;
+    quota_code?: string;
+    scheduled_departure_at?: string | null;
     review_status: string;
     review_notes: string | null;
     reviewed_by: string | null;
     reviewed_at: string | null;
-    passengers: Array<{
+    passengers?: Array<{
       passenger_sequence: number;
       original_status_raw: string;
       original_status_category: string;

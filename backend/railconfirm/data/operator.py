@@ -540,8 +540,7 @@ class OperatorService:
                     operator="outcome_journal",
                 )
                 batch.save(path)
-            if self.workspace.get_export_path(JOURNAL_BATCH_ID).is_file():
-                self.reconcile_export(JOURNAL_BATCH_ID)
+            self._erase_from_export(JOURNAL_BATCH_ID)
         return "already_withdrawn" if already else "withdrawn"
 
     def list_batches(self) -> list[BatchSummary]:
@@ -696,8 +695,9 @@ class OperatorService:
         reason: str,
         operator: str,
     ) -> WithdrawSubmissionResult:
-        """Record a participant consent withdrawal.
+        """Record a participant consent withdrawal and erase the booking.
 
+        An export that already exists is regenerated without it before this returns.
         The withdrawal reason and operator identifier are scanned for personal
         data before persistence, and the read-modify-write is serialized against
         concurrent reviews and withdrawals.
@@ -738,6 +738,7 @@ class OperatorService:
                 operator=clean_op,
             )
             batch.save(path)
+            self._erase_from_export(batch_id)
 
             latest_record = batch.withdrawal_log[-1] if batch.withdrawal_log else None
             record_dict = latest_record.to_dict() if latest_record else {}
@@ -751,6 +752,22 @@ class OperatorService:
                 audit_record=record_dict,
                 batch_summary=self._summarize_batch(batch, path),
             )
+
+    def _erase_from_export(self, batch_id: str) -> None:
+        """Regenerate an existing export so it holds no withdrawn booking.
+
+        The batch is saved first. If this fails the withdrawal still stands, and repeating
+        it or reconciling finishes the job.
+        """
+        if not self.workspace.get_export_path(batch_id).is_file():
+            return
+        try:
+            self.reconcile_export(batch_id)
+        except (DatasetValidationError, OSError) as exc:
+            raise DatasetValidationError(
+                "The booking was withdrawn and erased from the batch, but the existing export "
+                f"could not be regenerated and may still contain it. Reconcile it: {exc}"
+            ) from exc
 
     def preview_export(self, batch_id: str) -> ExportPreviewResult:
         """Preview longitudinal export without writing to disk."""

@@ -69,10 +69,20 @@ test.describe('Operator Workbench End-to-End Lifecycle', () => {
     // Verify withdrawal audit log has the new entry
     await expect(page.getByText(/E2E simulated user opt-out request/i)).toBeVisible();
 
-    // Verify lineage is now marked STALE
-    await expect(page.getByText(/STALE: Withdrawn Records Present/i)).toBeVisible();
+    // The export was regenerated without the booking, and only a receipt is left
+    await expect(page.getByText(/Verified In Sync/i)).toBeVisible();
+    await page.getByRole('button', { name: /Submissions & Review/i }).click();
+    await expect(page.getByText(/Booking erased/i)).toHaveCount(1);
 
-    // Click Reconcile Now to purge the withdrawn record
+    // A later review change still makes the export stale
+    await page.getByRole('button', { name: /Review SUB_REH_003/i }).click();
+    await page.getByLabel(/Review Rationale/i).fill('Approved after the export was made.');
+    await page.getByRole('button', { name: /Save Review Decision/i }).click();
+    await expect(page.getByText(/transitioned to APPROVED/i)).toBeVisible();
+    await page.getByRole('button', { name: /Withdrawals & Lineage/i }).click();
+    await expect(page.getByText(/STALE: Source Modified/i)).toBeVisible();
+
+    // Click Reconcile Now to bring the export up to date
     const reconcileBtn = page.getByRole('button', { name: /Reconcile Now/i });
     await expect(reconcileBtn).toBeVisible();
     await reconcileBtn.click();

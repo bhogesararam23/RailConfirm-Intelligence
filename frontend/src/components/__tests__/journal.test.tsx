@@ -279,7 +279,7 @@ describe('JournalList', () => {
     await userEvent.click(within(card).getByRole('button', { name: 'Delete' }));
     expect(within(card).getByText(/withdrawn from research first/)).toBeInTheDocument();
     await userEvent.click(within(card).getByRole('button', { name: 'Confirm delete' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('marked withdrawn');
+    expect(await screen.findByRole('status')).toHaveTextContent('research copy was erased');
     expect(screen.queryByRole('article')).toBeNull();
   });
 

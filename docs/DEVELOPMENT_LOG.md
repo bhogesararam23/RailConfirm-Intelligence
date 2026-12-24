@@ -3194,3 +3194,25 @@ The missing first half of prospective collection: a way for a person to follow a
 - Backend: 1,458 passed, 93% coverage. `mypy` and `ruff` clean.
 - Frontend: type check and lint clean, 175 unit tests, production build, 18 Playwright tests.
 - Full-stack smoke: 13 checks passed. Repository hygiene passed.
+
+## 2026-12-24 — Withdrawal erases the booking
+
+### Scope
+The conflict recorded in ADR-0054: the consent notice promises erasure, and withdrawal only marked the record.
+
+### Changed
+- Withdrawing removes the journey, statuses and outcomes from the batch file and keeps a receipt. An existing export in the operator workspace is regenerated in the same step.
+- Withdrawn bookings no longer count towards the pilot thresholds. They did before.
+- The operator page shows erased bookings, and labels an export made stale by a later rejection. It used to say no export existed.
+
+### Decisions
+- ADR-0055.
+
+### Checks run
+- Backend in three parallel parts with coverage combined: 1,461 passed (423, 341 and 697), 93% coverage. `mypy` and `ruff` clean.
+- Frontend: type check and lint clean, 175 unit tests, production build, 18 Playwright tests.
+- Full-stack smoke: 13 checks passed. Repository hygiene passed.
+
+### Open items
+- Snapshots and models already made from an export have to be rebuilt by hand after a withdrawal.
+- The consent notice still needs a person to review and adopt it.

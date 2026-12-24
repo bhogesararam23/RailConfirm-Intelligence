@@ -350,6 +350,7 @@ Version changes that alter probability semantics, outcome classes, data retentio
 
 Recent contract changes:
 
+- Withdrawing erases the booking (ADR-0055). In `GET /v1/operator/batches/{batch_id}`, a withdrawn submission has only `submission_id`, `pseudonym_group_id`, `consent` and the review fields. The withdrawal also regenerates an existing export.
 - `/v1/journal/*`, `POST /v1/operator/journal/collect` and `outcome_journal` in `/v1/health` added (ADR-0054). Existing responses are otherwise unchanged.
 - `is_demonstration` and `demonstration_notice` added to prediction responses, `demonstration_mode` to `/v1/health`, and `demonstration` to the `registry_status` values. An ordinary server's answers are otherwise unchanged. ADR-0053.
 - `target`, `registry_status` and per-passenger `basis` added; `prediction_at` and `current_status_observed_at` now require a UTC offset; `passengers` capped at 6; `evidence_coverage` can be `partial`; errors moved to the single envelope above. ADR-0009.

@@ -106,6 +106,11 @@ def test_operator_service_lifecycle_seed_inspect_review_withdraw_export_reconcil
     assert lineage.withdrawn_groups_present == []
 
     # 9. Withdraw an approved submission (simulating post-export participant withdrawal)
+    erased = next(
+        s
+        for s in ProspectiveBatch.load(service.workspace.get_batch_path("BATCH_OP_001")).submissions
+        if s.submission_id == sub_id
+    )
     withdrawn = service.withdraw_submission(
         "BATCH_OP_001",
         submission_id=sub_id,
@@ -115,18 +120,50 @@ def test_operator_service_lifecycle_seed_inspect_review_withdraw_export_reconcil
     assert withdrawn.submission_id == sub_id
     assert withdrawn.audit_record["reason"] == "Participant requested deletion of ticket observations."
 
-    # 10. Inspect lineage again (must now be STALE due to withdrawn records present)
-    stale_lineage = service.inspect_lineage("BATCH_OP_001")
-    assert stale_lineage.is_synced is False
-    assert stale_lineage.status == "stale_withdrawn_records_present"
-    assert len(stale_lineage.withdrawn_groups_present) == 1
+    # 10. The export was regenerated without the booking, and no file still holds it
+    lineage = service.inspect_lineage("BATCH_OP_001")
+    assert lineage.is_synced is True
+    batch_text = service.workspace.get_batch_path("BATCH_OP_001").read_text(encoding="utf-8")
+    export_text = Path(export_res.export_path).read_text(encoding="utf-8")
+    assert erased.passengers[0].observations[0].observation_id not in batch_text + export_text
+    assert erased.pseudonym_group_id not in export_text
 
-    # 11. Reconcile export
+    # 11. A later rejection still makes the export stale, and reconciling repairs it
+    remaining = next(
+        s
+        for s in ProspectiveBatch.load(service.workspace.get_batch_path("BATCH_OP_001")).submissions
+        if s.review_status is ReviewStatus.APPROVED
+    )
+    service.review_submission(
+        "BATCH_OP_001",
+        submission_id=remaining.submission_id,
+        action="rejected",
+        reviewer="lead_operator",
+        rationale="Rejected after export.",
+    )
+    stale = service.inspect_lineage("BATCH_OP_001")
+    assert stale.status == "stale_unapproved_records_present"
     reconcile_res = service.reconcile_export("BATCH_OP_001")
-    assert reconcile_res.reconciled_booking_groups == 1
+    assert reconcile_res.reconciled_booking_groups == 0
     assert reconcile_res.lineage.is_synced is True
     assert reconcile_res.lineage.status == "verified_in_sync"
     assert reconcile_res.lineage.withdrawn_groups_present == []
+
+
+def test_a_withdrawal_stands_when_the_export_cannot_be_regenerated(tmp_path: Path) -> None:
+    service = OperatorService.from_directory(tmp_path / "op_ws")
+    service.seed_synthetic_fixture("BATCH_BAD_EXPORT")
+    path = service.workspace.get_batch_path("BATCH_BAD_EXPORT")
+    sub_id = ProspectiveBatch.load(path).submissions[0].submission_id
+    service.execute_export("BATCH_BAD_EXPORT")
+    export = service.workspace.get_export_path("BATCH_BAD_EXPORT")
+    export.write_text("{", encoding="utf-8")
+
+    with pytest.raises(DatasetValidationError, match="may still contain it"):
+        service.withdraw_submission(
+            "BATCH_BAD_EXPORT", submission_id=sub_id, reason="Asked to leave.", operator="lead"
+        )
+    assert ProspectiveBatch.load(path).submissions[0].is_erased
 
 
 def test_operator_service_review_validations(tmp_path: Path) -> None:

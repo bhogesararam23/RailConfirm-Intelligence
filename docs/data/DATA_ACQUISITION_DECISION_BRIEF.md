@@ -109,7 +109,7 @@ To remove the blocker and transition from Phase 2 to Phase 3, the maintainer sho
    - Set a private, non-committed cryptographic deployment salt (`RAILCONFIRM_PSEUDONYM_SALT`) in the local `.env` environment to enable secure HMAC pseudonym derivation.
 4. **Collect the initial pilot cohort**:
    - Once the notice is adopted, set `RAILCONFIRM_CONSENT_NOTICE_REVIEWED_BY` and start with `python scripts/run_local.py --journal`. Participants track bookings on the page, and the operator page collects them into `JOURNAL_COHORT` (ADR-0054). Hand-written batch files still work.
-   - Settle one point first: the notice promises permanent erasure, but a withdrawn record stays in the batch file, marked withdrawn.
+   - Withdrawal erases the booking and keeps a receipt (ADR-0055). The notice's reviewer should confirm that the receipt is acceptable.
    - Assemble an initial prospective batch of consented journeys (minimum 200 passenger reservations across at least 4 distinct journey dates to satisfy intake eligibility thresholds).
 5. **Execute operator review and intake**:
    - Run `python -m railconfirm.data prospective scan <batch.json>` to verify clean PII status.

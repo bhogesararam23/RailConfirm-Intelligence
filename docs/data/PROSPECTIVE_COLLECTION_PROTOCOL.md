@@ -134,6 +134,8 @@ python -m railconfirm.data prospective withdraw data/prospective/batch_001.json 
     --operator maintainer_lead
 ```
 - The command invokes `withdraw_submission()`, setting `consent.withdrawn = True`, recording `consent.withdrawn_at` with an aware UTC timestamp, and transitioning `review_status` to `ReviewStatus.WITHDRAWN`.
+- The journey, statuses and outcomes are erased from the batch in the same step. A receipt stays: the submission identifier, its pseudonym, the consent record and who acted (ADR-0055). This cannot be undone.
+- If `--output` names another file, the original batch still holds the booking and must be deleted.
 - `prospective withdraw` is the **only** audited withdrawal route. `prospective review` accepts only the review actions `approve`, `reject` and `quarantine`; it refuses `withdraw` (`ReviewStatus.WITHDRAWN`) so a withdrawal can never be recorded without its consent metadata and `WithdrawalAuditRecord` (ADR-0052).
 
 ### 2. Downstream export barrier
@@ -142,7 +144,7 @@ python -m railconfirm.data prospective withdraw data/prospective/batch_001.json 
 - `review_batch(action=ReviewStatus.APPROVED)` raises `SecurityError` if an operator attempts to approve a withdrawn submission.
 
 ### 3. Procedure for already-exported data
-If a submission was exported prior to withdrawal:
+If a submission was exported prior to withdrawal (the operator page does steps 1 and 2 together):
 1. The operator updates the raw prospective batch with `prospective withdraw`.
 2. The operator re-exports the longitudinal dataset (`prospective export --overwrite`), which purges the withdrawn group.
 3. The operator re-generates downstream point-in-time snapshots (`snapshot`) and re-derives the dataset manifest (`manifest --overwrite`).

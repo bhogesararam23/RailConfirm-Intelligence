@@ -1,5 +1,6 @@
 """Tests for prospective collection, privacy scanner, and operator governance."""
 
+import json
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -401,6 +402,47 @@ def test_participant_consent_withdrawal_lifecycle(sample_submission: Prospective
     loaded = ProspectiveBatch.from_dict(d)
     assert len(loaded.withdrawal_log) == 2
     assert loaded.withdrawal_log[0].submission_id == sample_submission.submission_id
+
+
+def test_withdrawal_erases_the_booking_and_keeps_only_a_receipt(
+    tmp_path: Path, sample_submission: ProspectiveSubmission
+):
+    batch = ProspectiveBatch(
+        batch_id="BATCH_ERASE_001",
+        created_at=datetime(2026, 11, 1, 12, 0, tzinfo=UTC),
+        submissions=[sample_submission],
+    )
+    before = sample_submission.to_dict()
+    withdraw_submission(
+        batch, submission_id=sample_submission.submission_id, reason="Asked", operator="lead"
+    )
+    path = tmp_path / "batch.json"
+    batch.save(path)
+
+    stored = json.loads(path.read_text(encoding="utf-8"))["submissions"][0]
+    assert set(stored) == {
+        "submission_id", "pseudonym_group_id", "consent", "review_status",
+        "review_notes", "reviewed_by", "reviewed_at",
+    }
+    loaded = ProspectiveBatch.load(path)
+    assert loaded.to_dict() == batch.to_dict()
+
+    report = validate_prospective_batch(loaded)
+    assert report.structural_errors == []
+    assert (report.total_submissions, report.withdrawn_submissions) == (1, 1)
+    # It no longer counts towards any threshold.
+    assert (report.total_passengers, report.unique_trains) == (0, [])
+
+    # A batch written before erasure existed loses the booking as soon as it is read.
+    old = {**before, "consent": stored["consent"], "review_status": "withdrawn"}
+    assert ProspectiveSubmission.from_dict(old).to_dict()["consent"]["withdrawn"] is True
+    assert "passengers" not in ProspectiveSubmission.from_dict(old).to_dict()
+
+
+def test_a_submission_without_a_journey_needs_a_withdrawal(sample_submission: ProspectiveSubmission):
+    sample_submission.erase()
+    with pytest.raises(DatasetValidationError, match="only valid after its consent"):
+        sample_submission.__post_init__()
 
 
 def test_withdraw_approved_submission(sample_submission: ProspectiveSubmission):

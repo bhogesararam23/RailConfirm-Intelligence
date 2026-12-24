@@ -67,7 +67,7 @@ The page sets each estimate beside what happened and shows no score. A handful o
 
 - Real data can now accumulate without hand-written files. None has: this change adds no dataset, no approval and no accuracy evidence, and the Phase 2 exit gate is still open.
 - `PUT` joins the methods the API allows from the configured browser origins.
-- **Known gap, to settle before the notice is adopted.** The notice offers "permanent erasure". Withdrawal marks the submission and keeps it out of every export, but its record, including the journey, stays in the batch file as the audit design intends (ADR-0046, ADR-0052). Either the notice or the retention of withdrawn records has to change. This record does not choose, because it is a legal question as well as a technical one.
+- **Known gap, to settle before the notice is adopted (settled by ADR-0055).** The notice offers "permanent erasure". Withdrawal marks the submission and keeps it out of every export, but its record, including the journey, stays in the batch file as the audit design intends (ADR-0046, ADR-0052). Either the notice or the retention of withdrawn records has to change. This record does not choose, because it is a legal question as well as a technical one.
 - Snapshots or models made from an export before a withdrawal are outside the workspace and are not touched.
 
 ## Validation

@@ -453,7 +453,7 @@ class ProspectiveSubmission:
     submission_id: str
     pseudonym_group_id: str
     train_number: str
-    journey_date: date
+    journey_date: date | None  # None only once a withdrawal has erased the booking
     boarding_station: str
     destination_station: str
     class_code: str
@@ -466,7 +466,36 @@ class ProspectiveSubmission:
     reviewed_by: str | None = None
     reviewed_at: str | None = None
 
+    @property
+    def is_erased(self) -> bool:
+        """True once a withdrawal has removed the booking and only its receipt remains."""
+        return self.journey_date is None
+
+    def erase(self) -> None:
+        """Remove everything about the booking, keeping the receipt of its withdrawal.
+
+        What stays is the submission id, its pseudonym, the consent record and who acted.
+        They prove the request was honoured, stop the booking being collected again, and
+        let a stale export be recognised (ADR-0055).
+        """
+        self.train_number = ""
+        self.journey_date = None
+        self.boarding_station = ""
+        self.destination_station = ""
+        self.class_code = ""
+        self.quota_code = ""
+        self.scheduled_departure_at = None
+        self.passengers = []
+
     def __post_init__(self) -> None:
+        if self.journey_date is None:
+            if not self.consent.withdrawn:
+                raise DatasetValidationError(
+                    f"Submission '{self.submission_id}' has no journey, which is only valid "
+                    "after its consent was withdrawn."
+                )
+            self.erase()
+            return
         validate_train_number(self.train_number)
         validate_journey_date(self.journey_date)
         validate_station_code(self.boarding_station, "boarding_station")
@@ -519,6 +548,16 @@ class ProspectiveSubmission:
                         )
 
     def to_dict(self) -> dict[str, Any]:
+        if self.journey_date is None:
+            return {
+                "submission_id": self.submission_id,
+                "pseudonym_group_id": self.pseudonym_group_id,
+                "consent": self.consent.to_dict(),
+                "review_status": self.review_status.value,
+                "review_notes": self.review_notes,
+                "reviewed_by": self.reviewed_by,
+                "reviewed_at": self.reviewed_at,
+            }
         return {
             "submission_id": self.submission_id,
             "pseudonym_group_id": self.pseudonym_group_id,
@@ -543,6 +582,26 @@ class ProspectiveSubmission:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ProspectiveSubmission:
+        consent = ConsentMetadata.from_dict(data["consent"])
+        if consent.withdrawn:
+            # Batches written before ADR-0055 kept the booking. It is dropped on reading,
+            # so it can neither be used nor be written back.
+            return cls(
+                submission_id=str(data["submission_id"]),
+                pseudonym_group_id=str(data["pseudonym_group_id"]),
+                train_number="",
+                journey_date=None,
+                boarding_station="",
+                destination_station="",
+                class_code="",
+                consent=consent,
+                review_status=ReviewStatus(
+                    str(data.get("review_status", ReviewStatus.WITHDRAWN.value))
+                ),
+                review_notes=data.get("review_notes"),
+                reviewed_by=data.get("reviewed_by"),
+                reviewed_at=data.get("reviewed_at"),
+            )
         dep_raw = data.get("scheduled_departure_at")
         dep_at = datetime.fromisoformat(str(dep_raw)) if dep_raw else None
         return cls(
@@ -555,7 +614,7 @@ class ProspectiveSubmission:
             class_code=str(data["class_code"]),
             quota_code=str(data.get("quota_code", "GN")),
             scheduled_departure_at=dep_at,
-            consent=ConsentMetadata.from_dict(data["consent"]),
+            consent=consent,
             passengers=[
                 ProspectivePassenger.from_dict(p) for p in data.get("passengers", [])
             ],
@@ -647,7 +706,7 @@ def withdraw_submission(
     reason: str,
     operator: str,
 ) -> ProspectiveSubmission:
-    """Record participant consent withdrawal and exclude submission from downstream research.
+    """Record participant consent withdrawal and erase the booking it covered.
 
     In accordance with participant consent terms and privacy rights, when a participant
     requests withdrawal before formal publication:
@@ -655,7 +714,8 @@ def withdraw_submission(
     2. If previously withdrawn, the original withdrawal timestamp is preserved (idempotent).
     3. The submission's review status transitions to WITHDRAWN.
     4. An append-only non-identifying audit record is appended to batch.withdrawal_log.
-    5. The submission is permanently blocked from longitudinal dataset export.
+    5. The journey, statuses and outcomes are erased; only the receipt remains (ADR-0055).
+    6. The submission is permanently blocked from longitudinal dataset export.
 
     Args:
         batch: The prospective batch containing the submission.
@@ -713,6 +773,7 @@ def withdraw_submission(
         reason=reason,
     )
     batch.withdrawal_log.append(audit_entry)
+    sub.erase()
     return sub
 
 
@@ -990,6 +1051,9 @@ def validate_prospective_batch(batch: ProspectiveBatch) -> ProspectiveAuditRepor
                 f"Duplicate pseudonym_group_id '{sub.pseudonym_group_id}' at index {idx}."
             )
         pseudo_ids.add(sub.pseudonym_group_id)
+
+        if sub.journey_date is None:
+            continue  # An erased booking counts as a withdrawal and as nothing else.
 
         # Check duplicate journey contribution
         p_sig = "+".join(
@@ -1371,7 +1435,7 @@ def export_batch_to_longitudinal(
                 )
             continue
 
-        if not sub.passengers:
+        if not sub.passengers or sub.journey_date is None:
             excluded_submissions[sub.submission_id] = "no_passengers"
             continue
 

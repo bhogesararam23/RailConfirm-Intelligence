@@ -1051,6 +1051,11 @@ def _gate_withdrawal_lifecycle(
     else:
         gate.fail("Withdrawal did not set the consent flag and WITHDRAWN review status.")
 
+    if sub.is_erased and "passengers" not in sub.to_dict():
+        gate.record("The journey, statuses and outcomes are erased from the batch.")
+    else:
+        gate.fail("Withdrawn booking details are still in the batch.")
+
     if evidence["timestamp_preserved"]:
         gate.record("A second withdrawal request preserves the original withdrawal timestamp (idempotent).")
     else:

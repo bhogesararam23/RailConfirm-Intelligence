@@ -163,12 +163,13 @@ def test_operator_api_lifecycle_and_security_controls(test_operator_ws: Path) ->
     assert w_data["submission_id"] == sub_id_1
     assert w_data["batch_summary"]["withdrawn_count"] == 1
 
-    # 10. Check lineage is now stale
-    stale_lin_resp = client.get(f"/v1/operator/batches/{batch_id}/lineage")
-    assert stale_lin_resp.status_code == 200
-    stale_lin_data = stale_lin_resp.json()
-    assert stale_lin_data["is_synced"] is False
-    assert stale_lin_data["status"] == "stale_withdrawn_records_present"
+    # 10. The booking is erased and the export no longer carries it
+    lineage = client.get(f"/v1/operator/batches/{batch_id}/lineage").json()
+    assert lineage["is_synced"] is True
+    submissions = client.get(f"/v1/operator/batches/{batch_id}").json()["submissions"]
+    receipt = next(s for s in submissions if s["submission_id"] == sub_id_1)
+    assert receipt["consent"]["withdrawn"] is True
+    assert not {"train_number", "journey_date", "passengers"} & receipt.keys()
 
     # 11. Reconcile export
     reconcile_resp = client.post(f"/v1/operator/batches/{batch_id}/reconcile")

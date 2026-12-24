@@ -28,7 +28,7 @@ function describeWithdrawal(result: JournalWithdrawal): string {
   switch (result.cohort_record) {
     case 'withdrawn':
     case 'already_withdrawn':
-      return ' It was withdrawn from the research cohort. Its record there is marked withdrawn and left out of every export.';
+      return ' Its research copy was erased. Only a receipt of the withdrawal is kept there.';
     case 'not_found':
       return ' The research cohort no longer holds a copy.';
     default:
