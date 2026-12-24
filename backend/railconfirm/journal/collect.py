@@ -29,19 +29,28 @@ SOURCE_ID = "outcome_journal"
 _PURPOSES = ["confirmation_probability_research", "model_calibration"]
 
 
-def build_submission(
-    entry: JournalEntry, *, pseudonym: str, now: datetime
-) -> ProspectiveSubmission:
-    """Map an entry onto the prospective contract under ``pseudonym``.
+_ID_PREFIX = "SUB_"
 
-    The submission id is derived from the same pseudonym, so collecting an entry twice
-    yields the same id and the second copy is recognised.
+
+def submission_id_for(pseudonym: str) -> str:
+    return f"{_ID_PREFIX}{pseudonym}"
+
+
+def build_submission(
+    entry: JournalEntry, *, now: datetime
+) -> ProspectiveSubmission:
+    """Map an entry onto the prospective contract under the id reserved for it.
+
+    Collecting an entry twice yields the same id, so the second copy is recognised.
     """
     consent = entry.contribution
     if consent.notice_version is None or consent.consented_at is None:
         raise ValueError("an entry without recorded consent cannot become a submission")
+    if consent.submission_id is None:
+        raise ValueError("an entry needs its submission id before it can be collected")
+    pseudonym = consent.submission_id.removeprefix(_ID_PREFIX)
     return ProspectiveSubmission(
-        submission_id=f"SUB_{pseudonym}",
+        submission_id=consent.submission_id,
         pseudonym_group_id=pseudonym,
         train_number=entry.journey.train_number,
         journey_date=entry.journey.journey_date,

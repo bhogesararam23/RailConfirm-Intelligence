@@ -3180,3 +3180,17 @@ The missing first half of prospective collection: a way for a person to follow a
 ### Open items
 - Hugging Face was searched again for reservation outcomes. No candidate was found; two datasets with "pnr" in their names were not opened.
 - No real booking has been collected and no dataset is approved.
+
+## 2026-12-24 — Review of the outcome journal
+
+### Defects found and fixed
+- Research consent could be given the evening before travel, when an early train's chart may already exist. It now closes two days before the journey. Private tracking is unchanged.
+- If collection stopped after writing the cohort file and before updating the journal, a later withdrawal did not reach the collected copy. The submission id is now saved in the journal first.
+- Correcting an outcome replaced the time it was seen with the current time.
+- The operator page hid the collection card on any failure. It now hides it only when the journal is off.
+
+### Checks run
+- Each defect was reproduced by a failing test before it was fixed.
+- Backend: 1,458 passed, 93% coverage. `mypy` and `ruff` clean.
+- Frontend: type check and lint clean, 175 unit tests, production build, 18 Playwright tests.
+- Full-stack smoke: 13 checks passed. Repository hygiene passed.

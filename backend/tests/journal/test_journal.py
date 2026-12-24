@@ -25,6 +25,7 @@ from railconfirm.data.prospective import ProspectiveBatch, ReviewStatus
 from railconfirm.data.validator import validate_dataset
 from railconfirm.inference.engine import InferenceEngine
 from railconfirm.journal import JournalService, JournalStore
+from railconfirm.journal.models import ContributionState
 from railconfirm.journal.service import LEFT_BEFORE_COLLECTION
 
 SALT = "test-only-salt-that-is-long-enough-0123456789"
@@ -291,6 +292,16 @@ def test_consent_must_name_the_notice_that_was_shown(desk: Desk, version: str | 
     assert code_of(body) == "NOTICE_VERSION_MISMATCH"
 
 
+def test_consent_closes_when_the_first_chart_can_exist(desk: Desk) -> None:
+    """The evening before travel an early train's chart may already be on the wall."""
+    desk.clock.at(JOURNEY_DATE - timedelta(days=1), hour=14)
+    body = desk.enrol(expect=422, contribute=True, notice_version=CONSENT_NOTICE_VERSION)
+    assert code_of(body) == "TOO_LATE_TO_CONTRIBUTE"
+    desk.enrol()  # private tracking is still open
+    desk.clock.at(JOURNEY_DATE - timedelta(days=2))
+    desk.contribute(journey={"train_number": "12302"})
+
+
 # ── Later checks and the outcome ───────────────────────────────────────────────
 
 
@@ -531,6 +542,45 @@ def test_a_repeat_after_an_interrupted_collection_adds_no_duplicate(desk: Desk) 
     desk.collect()
     assert len(desk.cohort().submissions) == 1
     assert desk.journal.entries()[0].contribution.submission_id is not None
+
+
+def _collect_and_lose_the_commit(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stop the way a killed process would: the cohort file is written, the journal is not."""
+    put = desk.journal.store.put
+
+    def interrupted(entry) -> None:
+        if entry.contribution.state is ContributionState.SUBMITTED:
+            raise KeyboardInterrupt
+        put(entry)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(desk.journal.store, "put", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            desk.journal.collect(salt=SALT)
+
+
+def test_a_withdrawal_after_an_interrupted_collection_reaches_the_cohort(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry_id = desk.contribute()["entry_id"]
+    desk.clock.at(JOURNEY_DATE + timedelta(days=8))
+    _collect_and_lose_the_commit(desk, monkeypatch)
+    assert len(desk.cohort().submissions) == 1
+
+    withdrawn = desk.api.delete(f"/v1/journal/entries/{entry_id}").json()
+    assert withdrawn["cohort_record"] == "withdrawn"
+    assert desk.cohort().submissions[0].consent.withdrawn is True
+
+
+def test_an_interrupted_collection_finishes_even_if_the_salt_changed(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk.contribute()
+    desk.clock.at(JOURNEY_DATE + timedelta(days=8))
+    _collect_and_lose_the_commit(desk, monkeypatch)
+    desk.journal.collect(salt=SALT[::-1])
+    assert len(desk.cohort().submissions) == 1
+    assert desk.journal.entries()[0].contribution.state is ContributionState.SUBMITTED
 
 
 def test_collection_needs_a_salt(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -266,7 +266,7 @@ Start tracking:
 ```
 
 - The server computes the estimate itself and freezes it. Each passenger's `p_target_event` is null when it abstained.
-- `contribute: true` needs the `notice_version` from the summary, and is refused while `contribution_available` is false. It cannot be set later.
+- `contribute: true` needs the `notice_version` from the summary, and is refused while `contribution_available` is false. The last day for it is two days before the journey, because the first charts can exist the evening before travel, and it cannot be set later.
 - A status check sends `observed_at` and `statuses`, one per passenger in the original order.
 - An outcome sends `observed_at`, `method` (`chart_snapshot`, `sms_confirmation`, `status_enquiry` or `passenger_submission`) and, for each passenger, either `final_status` or `no_outcome_reason` (`user_cancelled`, `train_cancelled` or `chart_not_recorded`).
 - `stage` is `waiting`, `outcome_due` from the day before the journey, or `recorded`.
@@ -314,7 +314,7 @@ All handled errors use one envelope, including an unrouted path and a disallowed
 | `409` | `ALREADY_TRACKED`, `ALREADY_COLLECTED`, `OUTCOME_ALREADY_RECORDED` | The booking is already there, or is past the point where this change is allowed |
 | `409` | `CONTRIBUTION_UNAVAILABLE`, `COLLECTION_BLOCKED`, `PSEUDONYM_SALT_REQUIRED` | Research contribution is not open on this server, or collection has no salt |
 | `409` | `COHORT_UNAVAILABLE` | The research cohort file could not be read or updated. The journal is unchanged |
-| `422` | `TOO_LATE_TO_ENROL`, `TOO_EARLY_FOR_CHART`, `AFTER_JOURNEY`, `OBSERVATION_IN_FUTURE`, `OBSERVATION_OUT_OF_ORDER` | The dates do not allow this |
+| `422` | `TOO_LATE_TO_ENROL`, `TOO_LATE_TO_CONTRIBUTE`, `TOO_EARLY_FOR_CHART`, `AFTER_JOURNEY`, `OBSERVATION_IN_FUTURE`, `OBSERVATION_OUT_OF_ORDER` | The dates do not allow this |
 | `422` | `UNREADABLE_STATUS`, `PASSENGER_COUNT_MISMATCH`, `INCOMPLETE_OUTCOME`, `UNSUPPORTED_REASON`, `UNSUPPORTED_METHOD`, `NOTICE_VERSION_MISMATCH` | The content cannot be accepted. Rejected status text is not repeated |
 
 Unknown statuses, unsupported categories, an unavailable model and insufficient evidence are **not** HTTP errors: they are `200` responses carrying an abstention, so a client can present the limitation instead of guessing from a failure.

@@ -7,7 +7,7 @@ import {
   REASON_LABELS,
   TARGET_EVENT,
   addStatusCheck,
-  nowLocalInput,
+  localInput,
   recordOutcome,
 } from '@/lib/journal';
 import type {
@@ -72,7 +72,8 @@ export function JournalEntryCard({ entry, onChanged, onDelete, onWithdraw }: Jou
   const open = (next: Panel) => {
     setPanel(next);
     setError(null);
-    setSeenAt(nowLocalInput());
+    // A correction fixes what was read, not when, so it starts from the recorded time.
+    setSeenAt(localInput(next === 'outcome' ? entry.outcome?.observed_at : undefined));
     setMethod(entry.outcome?.method ?? '');
     setStatuses(
       entry.passengers.map((p, index) =>

@@ -248,6 +248,22 @@ describe('JournalList', () => {
     expect(await screen.findByText('GNWL/45 → GNWL/12 → RAC 2')).toBeInTheDocument();
   });
 
+  it('corrects an outcome without moving the time it was seen', async () => {
+    const recorded: JournalEntry = {
+      ...ENTRY,
+      stage: 'recorded',
+      passengers: [{ ...ENTRY.passengers[0], final_status: 'CNF', target_event_happened: true }],
+      outcome: { observed_at: '2026-11-15T03:30:00Z', method: 'chart_snapshot', corrections: 0 },
+    };
+    serve(listed(recorded), ['PUT', '/v1/journal/entries/trk_1/outcome', 200, recorded]);
+    render(<JournalList />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Correct outcome' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save outcome' }));
+    await vi.waitFor(() =>
+      expect(Date.parse(bodyOf('PUT').observed_at)).toBe(Date.parse('2026-11-15T03:30:00Z')),
+    );
+  });
+
   it('locks a collected booking, and says what a delete did to the research copy', async () => {
     const collected: JournalEntry = {
       ...ENTRY,
@@ -306,6 +322,18 @@ describe('operator side', () => {
     render(<JournalCollectionCard onCollected={vi.fn()} />);
     expect(await screen.findByText(/No one has recorded a review/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Collect all for review' })).toBeDisabled();
+  });
+
+  it('hides the card when the journal is off, and reports any other failure', async () => {
+    serve(['GET', '/v1/journal/summary', 403, refusal('JOURNAL_DISABLED', 'Off.')]);
+    const off = render(<JournalCollectionCard onCollected={vi.fn()} />);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(off.container).toBeEmptyDOMElement();
+    off.unmount();
+
+    serve(['GET', '/v1/journal/summary', 500, refusal('storage_unavailable', 'Damaged file.')]);
+    render(<JournalCollectionCard onCollected={vi.fn()} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Damaged file.');
   });
 
   it('stops calling the workspace synthetic once people have contributed', () => {

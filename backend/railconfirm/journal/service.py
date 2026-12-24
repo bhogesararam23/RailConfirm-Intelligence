@@ -10,7 +10,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from railconfirm.data.consent_notice import CONSENT_NOTICE_VERSION
@@ -22,7 +22,7 @@ from railconfirm.domain.passenger import make_observation
 from railconfirm.domain.prediction import EVENT_CLASSES_BY_TARGET, PredictionTarget
 from railconfirm.domain.status import parse_status
 from railconfirm.inference.engine import InferenceEngine
-from railconfirm.journal.collect import build_submission
+from railconfirm.journal.collect import build_submission, submission_id_for
 from railconfirm.journal.models import (
     CANCELLATION_REASONS,
     INDIA_TIME,
@@ -127,7 +127,7 @@ class JournalService:
         """``waiting`` until the chart can exist, then ``outcome_due``, then ``recorded``."""
         if entry.outcome is not None:
             return "recorded"
-        return "outcome_due" if self._chart_can_exist(entry, self.now()) else "waiting"
+        return "outcome_due" if self._chart_can_exist(entry.journey.journey_date, self.now()) else "waiting"
 
     # ── Writing ───────────────────────────────────────────────────────────────
 
@@ -155,7 +155,7 @@ class JournalService:
             raise JournalProblem(
                 "OBSERVATION_IN_FUTURE", "The statuses cannot have been seen in the future."
             )
-        contribution = self._consent(contribute, notice_version, now)
+        contribution = self._consent(journey, contribute, notice_version, now)
         originals = [
             canonical_status(raw, field=f"Passenger {i}'s status as booked")
             for i, raw in enumerate(original_statuses, start=1)
@@ -279,14 +279,8 @@ class JournalService:
             entry = self.entry(entry_id)
             result = self._withdraw(entry)
             if entry.contribution.state is not ContributionState.NONE:
-                self.store.put(
-                    entry.model_copy(
-                        update={
-                            "contribution": entry.contribution.model_copy(
-                                update={"state": ContributionState.WITHDRAWN, "withdrawn_at": now}
-                            )
-                        }
-                    )
+                self._update_contribution(
+                    entry, state=ContributionState.WITHDRAWN, withdrawn_at=now
                 )
         return result
 
@@ -332,34 +326,24 @@ class JournalService:
                 "(RAILCONFIRM_CONSENT_NOTICE_REVIEWED_BY), so nothing can be collected.",
             )
         now = self.now()
+        # The id is committed to the journal before the cohort file is written. Should the
+        # process stop in between, a withdrawal can still find what was collected, and the
+        # next run finishes under the same id even if the salt has changed.
         with self.store.transaction():
             self._purge(now)
-            due = [
-                e
-                for e in self.store.entries(now=now)
-                if e.contribution.state is ContributionState.CONSENTED
-                and not e.is_demonstration
-                and self._is_settled(e, now)
-            ]
-            submissions = [
-                build_submission(e, pseudonym=derive_pseudonym(e.entry_id, salt=salt), now=now)
-                for e in due
-            ]
-            if submissions:
-                self._operator_service().append_journal_submissions(submissions)
-            for entry, submission in zip(due, submissions, strict=True):
-                self.store.put(
-                    entry.model_copy(
-                        update={
-                            "contribution": entry.contribution.model_copy(
-                                update={
-                                    "state": ContributionState.SUBMITTED,
-                                    "batch_id": JOURNAL_BATCH_ID,
-                                    "submission_id": submission.submission_id,
-                                }
-                            )
-                        }
-                    )
+            for entry in self._due(now):
+                if entry.contribution.submission_id is None:
+                    pseudonym = derive_pseudonym(entry.entry_id, salt=salt)
+                    self._update_contribution(entry, submission_id=submission_id_for(pseudonym))
+        with self.store.transaction():
+            due = [e for e in self._due(now) if e.contribution.submission_id is not None]
+            if due:
+                self._operator_service().append_journal_submissions(
+                    [build_submission(e, now=now) for e in due]
+                )
+            for entry in due:
+                self._update_contribution(
+                    entry, state=ContributionState.SUBMITTED, batch_id=JOURNAL_BATCH_ID
                 )
         return CollectionResult(
             batch_id=JOURNAL_BATCH_ID,
@@ -369,8 +353,22 @@ class JournalService:
 
     # ── Rules ─────────────────────────────────────────────────────────────────
 
+    def _due(self, now: datetime) -> list[JournalEntry]:
+        """Consented bookings that are settled and not yet handed over."""
+        return [
+            e
+            for e in self.store.entries(now=now)
+            if e.contribution.state is ContributionState.CONSENTED
+            and not e.is_demonstration
+            and self._is_settled(e, now)
+        ]
+
+    def _update_contribution(self, entry: JournalEntry, **changes: Any) -> None:
+        contribution = entry.contribution.model_copy(update=changes)
+        self.store.put(entry.model_copy(update={"contribution": contribution}))
+
     def _consent(
-        self, contribute: bool, notice_version: str | None, now: datetime
+        self, journey: Journey, contribute: bool, notice_version: str | None, now: datetime
     ) -> Contribution:
         if not contribute:
             return Contribution()
@@ -385,6 +383,12 @@ class JournalService:
                 "NOTICE_VERSION_MISMATCH",
                 f"Consent has to name the notice that was shown (version "
                 f"{CONSENT_NOTICE_VERSION}).",
+            )
+        if self._chart_can_exist(journey.journey_date, now):
+            raise JournalProblem(
+                "TOO_LATE_TO_CONTRIBUTE",
+                "The chart may already be prepared, so this booking can no longer join the "
+                "research. It can still be tracked privately: untick the research box.",
             )
         return Contribution(
             state=ContributionState.CONSENTED, notice_version=notice_version, consented_at=now
@@ -425,9 +429,9 @@ class JournalService:
             )
 
     @staticmethod
-    def _chart_can_exist(entry: JournalEntry, instant: datetime) -> bool:
+    def _chart_can_exist(journey_date: date, instant: datetime) -> bool:
         """Charts for early trains are prepared the evening before the journey date."""
-        return india_date(instant) >= entry.journey.journey_date - timedelta(days=1)
+        return india_date(instant) >= journey_date - timedelta(days=1)
 
     def _passenger_outcome(
         self,
@@ -447,9 +451,9 @@ class JournalService:
                 raise JournalProblem(
                     "UNSUPPORTED_REASON", f"Passenger {number}'s reason cannot be recorded here."
                 )
-            if reason in CANCELLATION_REASONS or self._chart_can_exist(entry, observed_at):
+            if reason in CANCELLATION_REASONS or self._chart_can_exist(entry.journey.journey_date, observed_at):
                 return PassengerOutcome(no_outcome_reason=reason)
-        elif self._chart_can_exist(entry, observed_at):
+        elif self._chart_can_exist(entry.journey.journey_date, observed_at):
             assert status is not None
             return PassengerOutcome(
                 final_status=canonical_status(status, field=f"Passenger {number}'s final status")
@@ -469,9 +473,11 @@ class JournalService:
     def _withdraw(self, entry: JournalEntry) -> WithdrawalResult:
         submission_id = entry.contribution.submission_id
         if submission_id is not None:
-            return WithdrawalResult(
-                self._operator_service().withdraw_journal_submission(submission_id)
-            )
+            result = self._operator_service().withdraw_journal_submission(submission_id)
+            if result != "not_found":
+                return WithdrawalResult(result)
+            if entry.contribution.state is not ContributionState.CONSENTED:
+                return WithdrawalResult(result)
         if entry.contribution.state is ContributionState.CONSENTED:
             self.store.increment(LEFT_BEFORE_COLLECTION)
         return WithdrawalResult("none")

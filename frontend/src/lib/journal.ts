@@ -121,10 +121,10 @@ export const deleteTrackedBooking = (id: string) =>
 export const collectJournal = () =>
   send<JournalCollection>('POST', '/v1/operator/journal/collect');
 
-/** The current minute as a datetime-local value, in the viewer's zone. */
-export function nowLocalInput(): string {
-  const now = new Date();
-  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+/** An instant, or this minute, as a datetime-local value in the viewer's zone. */
+export function localInput(instant?: string): string {
+  const at = instant ? new Date(instant) : new Date();
+  return new Date(at.getTime() - at.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
 export const TARGET_EVENT: Record<PredictionTarget, string> = {

@@ -9,14 +9,18 @@ import type { JournalSummary } from '@/lib/journal';
 export function JournalCollectionCard({ onCollected }: { onCollected: () => void }) {
   const [summary, setSummary] = useState<JournalSummary | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
       setSummary(await fetchJournalSummary());
-    } catch {
-      // The journal is off, which is the default. The rest of the workbench is unaffected.
+      setFailure(null);
+    } catch (error) {
       setSummary(null);
+      // Off is the default and needs no notice. Anything else is a fault to show.
+      const off = error instanceof ApiFailure && error.code === 'JOURNAL_DISABLED';
+      setFailure(off ? null : error instanceof ApiFailure ? error.message : 'The backend did not answer.');
     }
   }, []);
 
@@ -24,6 +28,13 @@ export function JournalCollectionCard({ onCollected }: { onCollected: () => void
     void load();
   }, [load]);
 
+  if (failure) {
+    return (
+      <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+        The outcome journal could not be read. {failure}
+      </p>
+    );
+  }
   if (!summary) return null;
 
   const collect = async () => {

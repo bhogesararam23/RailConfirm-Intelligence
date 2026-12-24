@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ApiFailure, checkHealth } from '@/lib/api';
-import { fetchJournalSummary, nowLocalInput, trackBooking } from '@/lib/journal';
+import { fetchJournalSummary, localInput, trackBooking } from '@/lib/journal';
 import type { JournalEntry, JournalSummary } from '@/lib/journal';
 import type { PredictionRequest } from '@/lib/types';
 import { toOffsetIso } from '@/lib/validation';
@@ -12,7 +12,7 @@ import { toOffsetIso } from '@/lib/validation';
 function initialSeenAt(request: PredictionRequest): string {
   const times = request.passengers.map((p) => p.current_status_observed_at);
   const known = times.every((t) => t && t === times[0]) ? times[0] : null;
-  return known ? known.slice(0, 16) : nowLocalInput();
+  return known ? known.slice(0, 16) : localInput();
 }
 
 /**
@@ -133,8 +133,8 @@ export function TrackBookingPanel({ request }: { request: PredictionRequest }) {
               I have read the notice, everyone on this ticket agrees, and I contribute this
               booking to research.
               <span className="block text-xs text-gray-600">
-                Optional. You can choose this only now, before the outcome is known, and you can
-                withdraw later.
+                Optional. You can choose this only now, and only until two days before the journey,
+                while no chart exists. You can withdraw later.
               </span>
             </label>
           </div>

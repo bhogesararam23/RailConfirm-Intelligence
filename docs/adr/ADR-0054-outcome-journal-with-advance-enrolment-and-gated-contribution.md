@@ -19,7 +19,7 @@ A person can track a booking on their own machine from before its chart is prepa
 
 1. **Enrolment closes before the day of travel**, on the Indian calendar. If bookings could be added afterwards, people would add the memorable ones.
 2. **The estimate is computed and frozen by the server at enrolment.** A number sent by the client is ignored.
-3. **Consent to contribute can be given only at enrolment.** Later, the outcome could influence it.
+3. **Consent to contribute can be given only at enrolment, and no later than two days before the journey.** Charts for early trains are prepared the evening before travel, so from that day the outcome could influence the choice. Private tracking stays open until the day of travel.
 4. **Silence is counted.** Seven days after the journey, a consented booking with no outcome is collected as censored, with reason `outcome_missing`.
 5. **Collection takes every settled, consented booking or none.** The operator cannot pick. Judgement happens in review, where it leaves a record.
 6. **Attrition is counted.** Consented bookings that are withdrawn, deleted or expire before collection increase one number. Nothing about them is kept.
@@ -47,7 +47,7 @@ These rules remove selection on the outcome. They do not make volunteers represe
 
 ### Joining the research path
 
-Collected bookings go into one growing batch, `JOURNAL_COHORT`, as `pending_review`. The intake thresholds describe a cohort, so a batch per collection would never reach them. Identifiers are salted pseudonyms of the entry's random id. The submission id comes from the same value, so repeating an interrupted collection adds nothing twice. Review, export, snapshot, manifest and human approval are unchanged.
+Collected bookings go into one growing batch, `JOURNAL_COHORT`, as `pending_review`. The intake thresholds describe a cohort, so a batch per collection would never reach them. Identifiers are salted pseudonyms of the entry's random id. The submission id comes from the same value, and is saved in the journal before the batch file is written. Repeating an interrupted collection adds nothing twice, and a withdrawal after one still finds the record. Review, export, snapshot, manifest and human approval are unchanged.
 
 A demonstration server never accepts contributions and never collects, and its entries carry the synthetic label. The operator workbench stops describing itself as synthetic when `JOURNAL_COHORT` exists.
 
