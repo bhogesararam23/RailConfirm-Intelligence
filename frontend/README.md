@@ -21,7 +21,7 @@ generated bookings and are labelled on every page (ADR-0053).
 
 ## Requirements
 
-- Node.js ≥ 18, npm ≥ 9
+- Node.js ≥ 20.9
 - Backend on `http://127.0.0.1:8000`, or set `NEXT_PUBLIC_API_URL`
 
 The backend only answers cross-origin requests from origins listed in
@@ -44,7 +44,7 @@ NEXT_PUBLIC_API_URL=http://127.0.0.1:8000 npm run dev -- -p 3123
 npm ci
 npm run dev         # development server
 npm run type-check  # tsc --noEmit
-npm run lint        # next lint
+npm run lint        # eslint
 npm test            # vitest run — unit and contract tests
 npm run build       # production build
 npm run test:e2e    # Playwright; starts its own servers

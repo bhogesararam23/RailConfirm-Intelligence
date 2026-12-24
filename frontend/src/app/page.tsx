@@ -214,6 +214,8 @@ export default function HomePage() {
   };
 
   const applyPreset = (preset: PresetScenario) => {
+    // Runs on a click, never while rendering.
+    // eslint-disable-next-line react-hooks/purity
     const inSevenDays = new Date(Date.now() + 7 * 86_400_000);
     setJourney({
       ...preset.journey,
