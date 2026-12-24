@@ -97,7 +97,7 @@ const mockWithdrawnInspection: BatchInspection = {
   summary: { ...mockBatchSummary, approved_count: 1, withdrawn_count: 1, pending_count: 6 },
   submissions: [
     {
-      ...mockInspection.submissions[0],
+      pseudonym_group_id: 'anon_grp_001',
       submission_id: 'SUB_WITHDRAWN',
       review_status: 'withdrawn',
       review_notes: 'Participant requested erasure',
@@ -221,6 +221,7 @@ describe('Operator UI Components', () => {
   it('SubmissionReviewView treats a withdrawn submission as terminal and read-only', async () => {
     const onReview = vi.fn().mockResolvedValue(undefined);
     render(<SubmissionReviewView inspection={mockWithdrawnInspection} onReview={onReview} />);
+    expect(screen.getByText('Booking erased at the participant’s request')).toBeInTheDocument();
 
     expect(screen.getByText('SUB_WITHDRAWN')).toBeInTheDocument();
 

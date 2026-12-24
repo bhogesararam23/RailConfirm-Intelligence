@@ -542,7 +542,7 @@ def _prospective(args: argparse.Namespace) -> int:
         if args.dry_run:
             print(
                 f"[DRY-RUN] Simulated consent withdrawal for submission '{updated_sub.submission_id}'. "
-                "Review status would become WITHDRAWN. No files modified."
+                "Review status would become WITHDRAWN and its booking details erased. No files modified."
             )
             return 0
 
@@ -550,8 +550,11 @@ def _prospective(args: argparse.Namespace) -> int:
         batch.save(out_path)
         print(
             f"Successfully recorded consent withdrawal for submission '{updated_sub.submission_id}'. "
-            f"Review status: WITHDRAWN. Saved to {out_path}"
+            f"Review status: WITHDRAWN. Booking details erased. Saved to {out_path}"
         )
+        if Path(out_path).resolve() != Path(args.batch).resolve():
+            print(f"{args.batch} was not changed and still holds the booking. Delete it.")
+        print("Exports made earlier still hold it until `prospective reconcile` is run on them.")
         return 0
 
     if args.prospective_action == "scan":

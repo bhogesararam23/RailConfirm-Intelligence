@@ -87,7 +87,7 @@ Off by default. When it is on, a person can track a booking until its chart is k
 
 - A status that is not a readable CNF, RAC or WL code is refused and not repeated, so a name or PNR typed there is neither stored nor logged.
 - Contribution stays closed until `RAILCONFIRM_CONSENT_NOTICE_REVIEWED_BY` names a person. Setting it is a statement that they reviewed the notice, not a technical switch.
-- Withdrawal removes the booking from every export in the workspace. The cohort batch keeps the record, marked withdrawn. The draft notice promises permanent erasure, so this difference has to be resolved before the notice is adopted.
+- Withdrawal erases the booking from the cohort batch and its export. A receipt stays: the submission identifier, its pseudonym, the consent record and who acted (ADR-0055). Snapshots or models already made from an export are not reached.
 - `secure_delete` is on, with the same limits as for prediction history: side files and disk snapshots can hold older bytes.
 
 ## Research exports
@@ -103,7 +103,7 @@ The operator workbench (`/v1/operator/*` and `frontend/src/app/operator/`) is a 
 - **Local Directory Isolation:** Runtime batches, reviews, exports, and rehearsal outputs live under `data/operator/`, which is Git-ignored.
 - **Mandatory PII Pre-Scan:** Automated regex scanning (`scan_for_personal_data`) inspects all prospective batch files for PNR patterns, emails, phone numbers, and passenger names before persistence or display.
 - **Cryptographic Pseudonymization:** All submission identifiers and booking groups are pseudonymized via salted HMAC-SHA256 (`anon_*`). Raw ticket identifiers are never retained.
-- **Consent Withdrawal & Stale Lineage:** Under Digital Personal Data Protection (DPDP) principles, participant consent may be withdrawn at any time. A withdrawal immediately excludes the submission from future exports, marks existing exports as stale (`STALE: Withdrawn Records Present`), and enables atomic reconciliation to purge withdrawn rows.
+- **Consent Withdrawal & Erasure (ADR-0055):** consent may be withdrawn at any time. A withdrawal erases the booking, regenerates an existing export in the workspace without it, and keeps only a receipt. Lineage checks still flag an export that holds a withdrawn booking, for example a copy handled on the command line.
 - **Synthetic Demonstration Boundary (ADR-0053):** the demonstration dataset is generated and contains no person's booking. The launcher binds loopback only and keeps demonstration history under `data/demo/`, apart from `data/storage/`. What a visitor types into the form is still their own journey, and a kept report is still linkable data.
 - **Synthetic Rehearsal Boundary:** Rehearsal outcomes operate strictly on synthetic fixtures. Rehearsal success proves software path integrity only and does **not** authorize a live pilot or real data collection.
 - **Draft Notice Legal Prerequisite:** The participant consent notice (v2026.1) is a draft that requires qualified legal counsel review before any actual participant recruitment can begin.

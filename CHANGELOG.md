@@ -8,6 +8,7 @@ The format is inspired by Keep a Changelog; dates use ISO 8601.
 
 ### Added
 
+- **Withdrawal erases the booking** (ADR-0055). The journey, statuses and outcomes leave the batch file, an existing export is regenerated without them, and only a receipt stays. Withdrawn bookings no longer count towards the pilot thresholds.
 - **Outcome journal** (`backend/railconfirm/journal/`, `/v1/journal/*`, the `/journal` page, ADR-0054). Track a booking from before its chart is prepared, add status checks, and record what the chart said next to the estimate given at the start. Off by default (`RAILCONFIRM_OUTCOME_JOURNAL=true` or `run_local.py --journal`), loopback only, no free text, removed 60 days after the journey by default.
 - **Research contribution from the journal.** Chosen when tracking starts, withdrawable later, and refused until `RAILCONFIRM_CONSENT_NOTICE_REVIEWED_BY` names who adopted the consent notice. The operator page collects every settled booking at once into `JOURNAL_COHORT` for review, including those whose outcome never arrived.
 - **One-command local run** (`scripts/run_local.py`, ADR-0053). Installs both halves, starts them on loopback with matching settings and stops both on Ctrl-C. Options: `--demo`, `--api-only`, `--backend-port`, `--frontend-port`.

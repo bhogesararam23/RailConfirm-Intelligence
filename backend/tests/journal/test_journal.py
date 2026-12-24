@@ -493,7 +493,9 @@ def test_a_collected_booking_is_locked_but_can_still_be_withdrawn(desk: Desk) ->
     url = f"/v1/journal/entries/{entry_id}"
     assert desk.api.delete(f"{url}/contribution").json()["cohort_record"] == "withdrawn"
     assert desk.api.get(url).json()["contribution"]["state"] == "withdrawn"
-    assert desk.cohort().submissions[0].consent.withdrawn is True
+    assert desk.cohort().submissions[0].is_erased
+    cohort_file = desk.operator.workspace.get_batch_path(JOURNAL_BATCH_ID)
+    assert "12301" not in cohort_file.read_text(encoding="utf-8")
     assert load_longitudinal_dataset(export).booking_groups == []
 
     assert desk.api.delete(url).json()["cohort_record"] == "already_withdrawn"

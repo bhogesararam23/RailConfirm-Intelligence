@@ -43,7 +43,7 @@ export function WithdrawalLineageView({
     setWithdrawSuccess(null);
     try {
       await onWithdraw(withdrawSubId.trim(), withdrawReason.trim(), operatorId.trim());
-      setWithdrawSuccess(`Submission ${withdrawSubId.trim()} withdrawn successfully.`);
+      setWithdrawSuccess(`Submission ${withdrawSubId.trim()} withdrawn and its booking erased.`);
       setWithdrawSubId('');
       setWithdrawReason('');
     } catch (err: unknown) {
@@ -59,6 +59,8 @@ export function WithdrawalLineageView({
         return <span className="rounded bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">Verified In Sync</span>;
       case 'stale_withdrawn_records_present':
         return <span className="rounded bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-800">STALE: Withdrawn Records Present</span>;
+      case 'stale_unapproved_records_present':
+        return <span className="rounded bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">STALE: Unapproved Records Present</span>;
       case 'stale_source_modified':
         return <span className="rounded bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">STALE: Source Modified</span>;
       default:
@@ -72,8 +74,8 @@ export function WithdrawalLineageView({
       <div className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm">
         <h3 className="text-base font-semibold text-gray-900">Record Participant Consent Withdrawal</h3>
         <p className="mt-1 text-xs text-gray-500">
-          Under DPDP privacy principles, a participant may withdraw consent at any time. Withdrawing immediately
-          disqualifies the submission from future exports and marks existing exports as stale until reconciled.
+          A participant may withdraw consent at any time. Withdrawing erases the booking from this batch and
+          from its export. It cannot be undone. Only a receipt of the withdrawal is kept.
         </p>
 
         {withdrawSuccess && (

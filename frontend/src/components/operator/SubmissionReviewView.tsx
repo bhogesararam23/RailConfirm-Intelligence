@@ -109,15 +109,23 @@ export function SubmissionReviewView({ inspection, onReview }: SubmissionReviewV
                   <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-gray-600">
                     {sub.pseudonym_group_id}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-xs text-gray-700">
-                    {sub.train_number} on {sub.journey_date}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-xs text-gray-700">
-                    {sub.boarding_station} → {sub.destination_station} ({sub.class_code}/{sub.quota_code})
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-xs text-gray-700">
-                    {sub.passengers.length} passenger{sub.passengers.length > 1 ? 's' : ''}
-                  </td>
+                  {sub.passengers ? (
+                    <>
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-gray-700">
+                        {sub.train_number} on {sub.journey_date}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-gray-700">
+                        {sub.boarding_station} → {sub.destination_station} ({sub.class_code}/{sub.quota_code})
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-gray-700">
+                        {sub.passengers.length} passenger{sub.passengers.length > 1 ? 's' : ''}
+                      </td>
+                    </>
+                  ) : (
+                    <td colSpan={3} className="px-4 py-3 text-xs italic text-gray-600">
+                      Booking erased at the participant’s request
+                    </td>
+                  )}
                   <td className="whitespace-nowrap px-4 py-3 text-xs">
                     {getStatusBadge(sub.review_status)}
                   </td>
@@ -175,7 +183,9 @@ export function SubmissionReviewView({ inspection, onReview }: SubmissionReviewV
             <div>
               <p className="text-xs text-gray-500">Train / Route</p>
               <p className="font-medium text-gray-900">
-                {selectedSub.train_number} ({selectedSub.boarding_station} → {selectedSub.destination_station})
+                {selectedSub.passengers
+                  ? `${selectedSub.train_number} (${selectedSub.boarding_station} → ${selectedSub.destination_station})`
+                  : 'Erased'}
               </p>
             </div>
             <div>
@@ -187,10 +197,10 @@ export function SubmissionReviewView({ inspection, onReview }: SubmissionReviewV
           {/* Passenger details */}
           <div className="mt-4 rounded border border-gray-100 bg-gray-50 p-3">
             <p className="text-xs font-semibold uppercase tracking-wider text-gray-600 mb-2">
-              Passenger Observations ({selectedSub.passengers.length})
+              Passenger Observations ({selectedSub.passengers?.length ?? 0})
             </p>
             <div className="space-y-2">
-              {selectedSub.passengers.map((p) => (
+              {(selectedSub.passengers ?? []).map((p) => (
                 <div key={p.passenger_sequence} className="flex flex-wrap items-center justify-between text-xs text-gray-700 bg-white p-2 rounded border border-gray-200">
                   <span>Passenger {p.passenger_sequence}: <strong>{p.original_status_raw}</strong> ({p.original_status_category})</span>
                   {p.outcome ? (
