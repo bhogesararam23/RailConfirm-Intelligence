@@ -32,7 +32,6 @@ from railconfirm.training.metrics import (
     TARGET_EVENTS,
     Scorecard,
     ScoredRow,
-    build_estimator,
     evaluation_provenance,
     score_partition,
     score_rows,
@@ -312,8 +311,9 @@ def fit_and_measure(
             f"{fitted.metadata.target!r}: the event whose probability is corrected has "
             "to be the event the model was fitted for."
         )
-    estimator = build_estimator(
-        fitted.cohorts,
+    # The estimator the artifact declares, never one named here: a correction fitted to one
+    # model's probabilities and applied to another's is not a calibration of either.
+    estimator = fitted.estimator_for(
         evaluation_provenance(
             dataset_id,
             dataset_sha256,
@@ -323,9 +323,7 @@ def fit_and_measure(
             mapping_version=mapping_version,
             fitted_from=fitted.metadata.trained_from,
             fitted_to=fitted.metadata.trained_to,
-        ),
-        min_sample_threshold=fitted.metadata.min_sample_threshold,
-        laplace_alpha=fitted.metadata.laplace_alpha,
+        )
     )
     validation_rows = score_rows(fitted.split.val, estimator, target=target)
     fitted_from, fitted_to = _partition_window(fitted, "validation")

@@ -20,6 +20,7 @@ from railconfirm.inference.calibration import (
     logit,
     sigmoid,
 )
+from railconfirm.inference.queue import QUEUE_ESTIMATOR_ID
 from railconfirm.training.__main__ import main
 from railconfirm.training.calibration import (
     calibration_improves,
@@ -29,9 +30,18 @@ from railconfirm.training.calibration import (
 )
 from railconfirm.training.dataset import load_approved_dataset
 from railconfirm.training.fitter import fit_baseline, with_calibration, write_fitted_artifact
-from railconfirm.training.metrics import ScoredRow
+from railconfirm.training.metrics import (
+    ScoredRow,
+    evaluation_provenance,
+    score_partition,
+)
 from railconfirm.training.report import build_report
-from tests.support.datasets import write_approved_manifest, write_balanced_dataset
+from tests.support.datasets import (
+    HEADER,
+    SYNTHETIC_MARK,
+    write_approved_manifest,
+    write_balanced_dataset,
+)
 
 
 def pairs(count: int = 4, low: float = 0.2, high: float = 0.8) -> list[tuple[float, float]]:
@@ -727,3 +737,62 @@ def test_a_promoted_calibrated_artifact_is_still_gated_on_data_approval(fitted, 
         PredictionTarget.FINAL_CHART_CNF
     )
     assert resolution.status is ArtifactStatus.DATA_NOT_APPROVED
+
+
+def test_a_position_artifact_is_calibrated_on_its_own_probabilities(tmp_path):
+    """The correction must be fitted to the model that will carry it.
+
+    ``fit_and_measure`` used to build the frequency table whatever the artifact declared,
+    so a position artifact shipped a slope fitted to another model's probabilities and the
+    report's before/after scores described a model nobody was going to serve.
+    """
+    rows = []
+    for index in range(720):
+        shallow, step = index % 2 == 0, index // 2
+        day = step % 12 + 1
+        # Position decides the outcome, imperfectly, so the two estimators disagree; the
+        # shallow rate drops late in the calendar, so there is something to correct.
+        if shallow:
+            confirmed = step % 5 < (4 if day <= 8 else 3)
+        else:
+            confirmed = step % 5 < 1
+        rows.append(
+            f"90001,2026-04-{day:02d},SL,GN,GNWL/{2 if shallow else 40},"
+            f"{'CNF' if confirmed else 'WL/5'},2026-03-{index % 28 + 1:02d},"
+            f"B{index:04d},P{index:04d},true"
+        )
+    path = tmp_path / "synthetic-position.csv"
+    path.write_text(
+        "\n".join([SYNTHETIC_MARK, HEADER, *rows]) + "\n", encoding="utf-8"
+    )
+    dataset = load_approved_dataset(
+        path,
+        write_approved_manifest(path, tmp_path),
+        allow_synthetic_for_testing=True,
+    )
+    fitted = fit_baseline(dataset, version="position_v1", estimator=QUEUE_ESTIMATOR_ID)
+    provenance = {
+        "is_synthetic": True,
+        "mapping_version": fitted.metadata.status_mapping_version,
+    }
+    evidence = fit_and_measure(
+        fitted,
+        dataset_id=dataset.dataset_id,
+        dataset_sha256=dataset.sha256,
+        source_reference="fixture",
+        approval_status="approved",
+        target="final_chart_cnf",
+        **provenance,
+    )
+    own_score = score_partition(
+        fitted.split.test,
+        fitted.estimator_for(
+            evaluation_provenance(
+                dataset.dataset_id, dataset.sha256, "fixture", "approved", **provenance
+            )
+        ),
+        prevalence=fitted.prevalence,
+        partition="test",
+        target="final_chart_cnf",
+    )
+    assert evidence.test_before.event_brier == own_score.event_brier

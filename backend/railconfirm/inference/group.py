@@ -275,9 +275,12 @@ def compute_group_outcomes(
     pmf = compute_poisson_binomial_pmf(cnf_probs)
     p_exactly_k = {k: round(value, 6) for k, value in enumerate(pmf)}
     # The tail sums use the rounded exactly-k values, so the two published tables agree
-    # by construction rather than to within a rounding step.
+    # by construction rather than to within a rounding step. Entries that each rounded up
+    # can sum past 1 by that step, so the min() absorbs it — and only it: the tables are
+    # still reconciled against each other when the outcome is constructed.
     p_at_least_k: dict[int, float] = {
-        k: round(sum(p_exactly_k[j] for j in range(k, n + 1)), 6) for k in range(1, n + 1)
+        k: min(1.0, round(sum(p_exactly_k[j] for j in range(k, n + 1)), 6))
+        for k in range(1, n + 1)
     }
 
     return GroupOutcome(
