@@ -3125,3 +3125,28 @@ Roadmap Phase 7, reproducible local release. The aim was that a person with Pyth
 - No approved dataset exists, so no real prediction can be made. This remains the main blocker.
 - `npm audit --omit=dev` reports two vulnerable packages, one critical and one high. The offered fix is Next.js 16, which needs its own change.
 - The launcher was run on Linux only. Its Windows paths have not been exercised.
+
+## 2026-12-24 — Review of the ADR-0053 change, and Next.js 16
+
+### Scope
+A review of the pull request for the entry above, before merging it.
+
+### Defects found and fixed
+- The CI full-stack job failed: it passes a relative log directory, and the demonstration build and the server resolved it against different folders. `scripts/smoke_full_stack.py` now makes it absolute.
+- `scripts/run_local.py` left both servers running when the terminal was closed, and could leave one running after a second Ctrl-C. It now handles a hangup and ignores further signals while stopping.
+- The launcher described the mode from its own flag. It now prints what `/v1/health` reports, so settings in `.env` cannot make it wrong.
+- `RAILCONFIRM_ACTIVE_MODEL_VERSION_CNF_OR_RAC=` with no value caused a server error on every CNF-or-RAC request. Blank now means unset.
+
+### Changed
+- Next.js 16.5.3, React 19 and ESLint 9. This closes the two open items on vulnerable production packages above. `next lint` no longer exists, so linting runs `eslint .` with `frontend/eslint.config.mjs`. The dev server now accepts both `localhost` and `127.0.0.1`; without that, Next.js 16 blocks its own scripts and the page never becomes interactive. Playwright caught this; the unit tests did not.
+- The `react-hooks/set-state-in-effect` rule is off, with the reason recorded beside it.
+- `frontend/next-env.d.ts` is generated and is no longer tracked.
+
+### Checks run
+- Backend: 1,400 passed, 92.84% coverage. `mypy` and `ruff` clean.
+- Frontend: type check and lint clean, 158 unit tests, production build, 15 Playwright tests.
+- Full-stack smoke with `RAILCONFIRM_SMOKE_LOG_DIR=smoke-logs`, as CI runs it: 12 checks passed.
+- Launcher in demonstration mode: answered a booking in a browser, then stopped both servers on a hangup.
+
+### Open items
+- Eight advisories remain in Vitest and jsdom, which are test tools. Their fixes need Node.js 22.

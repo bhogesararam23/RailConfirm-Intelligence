@@ -3,7 +3,7 @@
 Status: this describes what the repository runs, not what it intends to run. Where a
 layer below is still a plan, it says so.
 
-Current totals on a developer machine: **1,393 backend tests** at 92.83% total coverage
+Current totals on a developer machine: **1,400 backend tests** at 92.84% total coverage
 (--cov-fail-under=90), **158 frontend tests**, **15 Playwright real-browser E2E user journey tests**,
 running backend, and one **full-stack smoke script** that starts both processes. Every
 suite below that exercises the model pipeline uses clearly-labelled synthetic fixtures;

@@ -113,11 +113,12 @@ Milestone A (audit and harden the implemented foundation) and the frontend rebui
 - `fit --calibrate` measured position-estimator artifacts against the plain cohort table, so the correction was fitted to a different model from the one served.
 - The first passenger row had a different id on the server and in the browser, which broke React hydration and the label association until it recovered.
 - The Tatkal preset used `CKWL`, an unmapped code that could only abstain. It now uses `TQWL`, and a separate preset shows the unmapped case.
+- An empty `RAILCONFIRM_ACTIVE_MODEL_VERSION_CNF_OR_RAC=` line now means unset instead of failing every CNF-or-RAC request.
 - Playwright and CI set `RAILCONFIRM_HISTORY_ENABLED`, a setting that never existed. Removed.
 
 ### Security
 
-- Next.js 14.2.0 to 14.2.35. `npm audit --omit=dev` still reports two vulnerable packages, one critical and one high; its only offered fix is Next.js 16, a breaking upgrade that was not made here.
+- Next.js 14.2.0 to 16.5.3, with React 19 and ESLint 9. `npm audit --omit=dev` now reports no vulnerabilities. Eight remain in the test tools (Vitest and jsdom), which are not part of the application; their fixes need Node.js 22, and the project supports Node.js 20.
 
 - **Deleting an expired report confirmed that this machine had held it** (`backend/railconfirm/api/v1/predictions.py`, `backend/railconfirm/storage/predictions.py`). Retention passed and `purge_expired()` is not scheduled, so the row was still present. `GET` and the list treated the id as absent (404 and omission), but `DELETE` removed the row and answered 204, because the route turned `PredictionStore.delete()`'s rowcount into confirmation. ADR-0015 decision 3 and `docs/architecture/API_CONTRACT.md` both promise 404 for expired, so the route confirmed exactly the fact the read routes refuse to confirm. The route now calls `delete_live(id, now=…)`, a single conditional SQL delete gated on `expires_at > now`: a live report answers 204, and an expired one answers the same 404 body as an unknown id. The expired row is still cleared without confirmation, preserving ADR-0015's intent that an explicit request not wait for a purge that never runs. Deletion does not hydrate the payload: a corrupt row inside retention is removed like any other kept row, while `GET` continues to answer with the `storage_unavailable` envelope. Four tests: the route-level expired delete returns 404 with details byte-identical to an unknown id's and leaves the table empty; `delete_live` removes a live row; `delete_live` refuses an expired row without removing it and leaves it for housekeeping; and a naive clock is refused. See ADR-0040.
 
