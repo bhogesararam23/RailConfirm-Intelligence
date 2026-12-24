@@ -82,6 +82,19 @@ class Settings(BaseSettings):
     # How long a stored report survives before a purge may remove it.
     prediction_retention_days: int = 30
 
+    # ── Outcome journal (ADR-0054) ─────────────────────────────────────────────
+    # Lets a person track a booking and record what its chart said. Loopback only.
+    outcome_journal: bool = False
+
+    # Days after the journey date that a tracked booking is kept. The floor leaves time
+    # for the outcome and for collection; without one, consented bookings would expire
+    # before anyone could review them.
+    journal_retention_days: int = 60
+
+    # Who reviewed and adopted the participant consent notice, which is a draft until
+    # someone does. While this is unset no booking can be offered to research at all.
+    consent_notice_reviewed_by: str | None = None
+
     # ── Operator workbench (ADR-0050) ──────────────────────────────────────────
     # Local operator tools are disabled by default. Enabling requires local-only
     # access (127.0.0.1 / ::1) and an explicit operator directory.
@@ -119,7 +132,9 @@ class Settings(BaseSettings):
     def _anchor_directories(cls, value: Path) -> Path:
         return anchor_path(value)
 
-    @field_validator("active_model_version_cnf_or_rac", mode="before")
+    @field_validator(
+        "active_model_version_cnf_or_rac", "consent_notice_reviewed_by", mode="before"
+    )
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
         """``NAME=`` in an env file arrives as an empty string, not as unset."""
@@ -134,6 +149,17 @@ class Settings(BaseSettings):
             raise ValueError(
                 "RAILCONFIRM_PREDICTION_RETENTION_DAYS must be at least 1: history "
                 "without a retention floor is an accumulation of ticket data."
+            )
+        return value
+
+    @field_validator("journal_retention_days", mode="after")
+    @classmethod
+    def _require_journal_window(cls, value: int) -> int:
+        if not 14 <= value <= 365:
+            raise ValueError(
+                "RAILCONFIRM_JOURNAL_RETENTION_DAYS must be between 14 and 365: a missing "
+                "outcome is only settled a week after the journey, and a journal without an "
+                "end date is an accumulation of ticket data."
             )
         return value
 

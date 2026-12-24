@@ -18,6 +18,7 @@ from railconfirm.storage.predictions import PredictionStore
 
 if TYPE_CHECKING:
     from railconfirm.data.operator import OperatorService
+    from railconfirm.journal.service import JournalService
 
 LOCAL_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "::1", "localhost", "testclient"})
 
@@ -58,6 +59,24 @@ def require_local_operator(request: Request) -> None:
             code="LOCAL_OPERATOR_REQUIRED",
             message=f"Operator access forbidden from non-local host: '{client_host}'. The operator workbench is strictly local-only.",
         )
+
+
+def require_journal(request: Request) -> JournalService:
+    """Return the outcome journal, refusing when it is off or the caller is not local."""
+    journal: JournalService | None = request.app.state.journal
+    if journal is None:
+        raise ApiProblem(
+            status_code=403,
+            code="JOURNAL_DISABLED",
+            message="The outcome journal is off. To enable it locally, set RAILCONFIRM_OUTCOME_JOURNAL=true.",
+        )
+    if (request.client.host if request.client else "") not in LOCAL_HOSTS:
+        raise ApiProblem(
+            status_code=403,
+            code="LOCAL_JOURNAL_REQUIRED",
+            message="The outcome journal holds ticket details and answers only on this machine.",
+        )
+    return journal
 
 
 def get_operator_service(request: Request) -> OperatorService:

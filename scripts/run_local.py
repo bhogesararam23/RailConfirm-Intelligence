@@ -172,7 +172,9 @@ def require_free_port(port: int, flag: str) -> None:
             ) from exc
 
 
-def backend_environment(*, demo: bool, frontend_port: int) -> dict[str, str]:
+def backend_environment(
+    *, demo: bool, frontend_port: int, journal: bool = False
+) -> dict[str, str]:
     """The settings this run needs, on top of whatever the person configured.
 
     Demonstration state lives entirely under ``data/demo``, so its reports, batches and
@@ -183,6 +185,9 @@ def backend_environment(*, demo: bool, frontend_port: int) -> dict[str, str]:
     env["RAILCONFIRM_CORS_ALLOWED_ORIGINS"] = json.dumps(
         [f"http://127.0.0.1:{frontend_port}", f"http://localhost:{frontend_port}"]
     )
+    if demo or journal:
+        # Not set to false otherwise: the person may have enabled it in .env.
+        env["RAILCONFIRM_OUTCOME_JOURNAL"] = "true"
     if demo:
         env.update(
             {
@@ -297,6 +302,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="answer from the labelled synthetic demonstration instead of abstaining",
     )
+    parser.add_argument(
+        "--journal",
+        action="store_true",
+        help="let bookings be tracked on this machine until their chart is known",
+    )
     parser.add_argument("--api-only", action="store_true", help="do not start the web page")
     parser.add_argument("--backend-port", type=int, default=8000)
     parser.add_argument("--frontend-port", type=int, default=3000)
@@ -331,7 +341,9 @@ def main(argv: list[str] | None = None) -> int:
                 "--host", "127.0.0.1", "--port", str(args.backend_port),
             ],
             cwd=BACKEND_DIR,
-            env=backend_environment(demo=args.demo, frontend_port=args.frontend_port),
+            env=backend_environment(
+                demo=args.demo, frontend_port=args.frontend_port, journal=args.journal
+            ),
         )
         processes.append(backend)
         wait_for(f"{api}/v1/health", backend, "backend")

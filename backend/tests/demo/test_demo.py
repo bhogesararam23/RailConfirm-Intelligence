@@ -328,7 +328,14 @@ def test_the_launcher_names_the_versions_the_build_writes(launcher):
 
 
 def test_the_launcher_turns_nothing_on_without_the_demo_flag(launcher, monkeypatch):
-    for name in ("DEMO_MODE", "ACTIVE_MODEL_VERSION", "PERSIST_PREDICTIONS", "OPERATOR_ENABLED"):
+    switches = (
+        "DEMO_MODE",
+        "ACTIVE_MODEL_VERSION",
+        "PERSIST_PREDICTIONS",
+        "OPERATOR_ENABLED",
+        "OUTCOME_JOURNAL",
+    )
+    for name in switches:
         monkeypatch.delenv(f"RAILCONFIRM_{name}", raising=False)
     env = launcher.backend_environment(demo=False, frontend_port=3000)
     added = {name for name in env if name.startswith("RAILCONFIRM_")}
@@ -336,6 +343,14 @@ def test_the_launcher_turns_nothing_on_without_the_demo_flag(launcher, monkeypat
     assert "RAILCONFIRM_ACTIVE_MODEL_VERSION" not in added
     assert "RAILCONFIRM_PERSIST_PREDICTIONS" not in added
     assert "RAILCONFIRM_OPERATOR_ENABLED" not in added
+    assert "RAILCONFIRM_OUTCOME_JOURNAL" not in added
+
+
+def test_the_journal_flag_turns_on_the_journal_alone(launcher, monkeypatch):
+    monkeypatch.delenv("RAILCONFIRM_DEMO_MODE", raising=False)
+    env = launcher.backend_environment(demo=False, frontend_port=3000, journal=True)
+    assert env["RAILCONFIRM_OUTCOME_JOURNAL"] == "true"
+    assert "RAILCONFIRM_DEMO_MODE" not in env
 
 
 def test_the_launcher_reports_a_busy_port_in_words(launcher):

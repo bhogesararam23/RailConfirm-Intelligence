@@ -28,9 +28,11 @@ from railconfirm.data.longitudinal import (
 )
 from railconfirm.data.prospective import (
     ProspectiveBatch,
+    ProspectiveSubmission,
     ReviewStatus,
     compute_canonical_batch_sha256,
     export_batch_to_longitudinal,
+    intake_prospective_submission,
     mask_sensitive_token,
     reconcile_and_regenerate_export,
     review_batch,
@@ -51,6 +53,12 @@ from railconfirm.domain.exceptions import DatasetValidationError, SecurityError
 
 # Characters that could turn a batch or export identifier into a path that
 # escapes its directory (separators, parent references, drive/ADS colons, NUL).
+JOURNAL_BATCH_ID = "JOURNAL_COHORT"
+"""The one batch that holds bookings contributed through the outcome journal (ADR-0054).
+
+It is the only batch in the workspace that can hold real participants, so its presence is
+what stops the workbench describing itself as synthetic."""
+
 _UNSAFE_IDENTIFIER_TOKENS: tuple[str, ...] = ("/", "\\", "\x00", ":")
 
 # Serializes read-modify-write of a batch file within this process, so two
@@ -437,7 +445,7 @@ class OperatorService:
             "latest_rehearsal_passed": (
                 latest_rehearsal.get("software_rehearsal_passed") if latest_rehearsal else None
             ),
-            "is_synthetic_environment": True,
+            "is_synthetic_environment": all(b.batch_id != JOURNAL_BATCH_ID for b in batches),
         }
 
     def seed_synthetic_fixture(
@@ -470,6 +478,71 @@ class OperatorService:
             batch.batch_id = clean_id
             batch.save(path)
             return self._summarize_batch(batch, path)
+
+    def append_journal_submissions(self, submissions: list[ProspectiveSubmission]) -> list[str]:
+        """Add contributed bookings to the journal cohort and return the ids actually added.
+
+        One growing batch, because the intake thresholds are about a cohort and a separate
+        batch per collection would never reach them. Existing reviews and withdrawals are
+        untouched, and a submission id that is already present is left as it is, so a
+        collection interrupted halfway can simply be run again.
+        """
+        path = _confined_path(
+            self.workspace.batches_dir, f"{JOURNAL_BATCH_ID}.json", label="Batch path"
+        )
+        _refuse_symlink(path, label="journal cohort")
+        with self._locked(path):
+            if path.is_file():
+                batch = self._load_batch(path)
+            else:
+                batch = ProspectiveBatch(
+                    batch_id=JOURNAL_BATCH_ID, created_at=datetime.now(tz=UTC)
+                )
+            present = {s.submission_id for s in batch.submissions}
+            added = [s for s in submissions if s.submission_id not in present]
+            for submission in added:
+                accepted, diagnostics = intake_prospective_submission(submission)
+                if not accepted:
+                    raise SecurityError(
+                        "A journal entry failed the personal-data scan and nothing was "
+                        f"collected: {diagnostics}"
+                    )
+            if added:
+                batch.submissions.extend(added)
+                batch.save(path)
+            return [s.submission_id for s in added]
+
+    def withdraw_journal_submission(self, submission_id: str) -> str:
+        """Withdraw a contribution at the contributor's own request.
+
+        Returns ``withdrawn``, ``already_withdrawn`` or ``not_found``. An export that
+        already includes the booking is regenerated without it before this returns, so the
+        workspace holds no research file with a withdrawn booking in it.
+        """
+        path = _confined_path(
+            self.workspace.batches_dir, f"{JOURNAL_BATCH_ID}.json", label="Batch path"
+        )
+        if not path.is_file():
+            return "not_found"
+        with self._locked(path):
+            batch = self._load_batch(path)
+            target = next(
+                (s for s in batch.submissions if s.submission_id == submission_id), None
+            )
+            if target is None:
+                return "not_found"
+            already = target.consent.withdrawn or target.review_status == ReviewStatus.WITHDRAWN
+            if not already:
+                withdraw_submission(
+                    batch,
+                    submission_id=submission_id,
+                    reason="Withdrawn by the contributor in the outcome journal",
+                    operator="outcome_journal",
+                )
+                batch.save(path)
+            if self.workspace.get_export_path(JOURNAL_BATCH_ID).is_file():
+                self.reconcile_export(JOURNAL_BATCH_ID)
+        return "already_withdrawn" if already else "withdrawn"
 
     def list_batches(self) -> list[BatchSummary]:
         """List summaries of all batches, surfacing any that cannot be read.

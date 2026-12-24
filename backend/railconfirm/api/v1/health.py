@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from railconfirm.api.dependencies import get_engine, get_prediction_store
 from railconfirm.api.v1.schemas import MAX_PASSENGERS_PER_REQUEST, HealthResponse
@@ -29,6 +29,7 @@ router = APIRouter()
     tags=["health"],
 )
 async def health_check(
+    request: Request,
     engine: Annotated[InferenceEngine, Depends(get_engine)],
     store: Annotated[PredictionStore | None, Depends(get_prediction_store)],
 ) -> HealthResponse:
@@ -50,6 +51,7 @@ async def health_check(
             "retention_days": store.retention_days,
             "stored_reports": store.size,
         }
+    journal = request.app.state.journal
     return HealthResponse(
         status="ok",
         model_version=resolution.version if served else "no_model_v0",
@@ -65,4 +67,9 @@ async def health_check(
             "max_request_bytes": settings.max_request_bytes,
         },
         prediction_history=history,
+        outcome_journal=(
+            {}
+            if journal is None
+            else {"enabled": True, "retention_days": journal.retention_days}
+        ),
     )

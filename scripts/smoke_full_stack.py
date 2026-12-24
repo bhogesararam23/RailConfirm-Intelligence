@@ -6,8 +6,8 @@ What it does
 1. Starts the FastAPI backend under uvicorn on a loopback port, with prediction
    history enabled, so the store paths are exercised instead of skipped.
 2. Drives the documented HTTP contract over a socket rather than through a test
-   client: health, an abstention, the error envelope, the horizon refusal, and store
-   / reopen / list / delete.
+   client: health, an abstention, the error envelope, the horizon refusal, store
+   / reopen / list / delete, and a booking tracked and deleted in the outcome journal.
 3. Fetches pages from a production frontend build (`next start`) created against that
    exact backend origin, and checks the built client bundle names it.
 4. Builds the synthetic demonstration and starts a second backend on it, and checks that
@@ -267,6 +267,9 @@ def start_backend(
             "RAILCONFIRM_PERSIST_PREDICTIONS": "true",
             "RAILCONFIRM_STORAGE_DIR": str(storage_dir),
             "RAILCONFIRM_PREDICTION_RETENTION_DAYS": "1",
+            "RAILCONFIRM_OUTCOME_JOURNAL": "true",
+            # Blank means no one has adopted the consent notice, so consent is refused.
+            "RAILCONFIRM_CONSENT_NOTICE_REVIEWED_BY": "",
             # The frontend origin that will call this server in a browser.
             "RAILCONFIRM_CORS_ALLOWED_ORIGINS": json.dumps([f"http://127.0.0.1:{frontend_port}"]),
             "RAILCONFIRM_LOG_LEVEL": "WARNING",
@@ -472,6 +475,36 @@ def check_history_round_trip(base: str) -> None:
     expect(again.status == 404, "deleting twice did not answer 404")
 
 
+def check_outcome_journal(base: str) -> None:
+    request = booking()
+    now = request.pop("prediction_at")
+    request.pop("persist")
+    request["observed_at"] = now
+    entries = f"{base}/v1/journal/entries"
+
+    started = http("POST", entries, request)
+    expect(started.status == 201, f"tracking answered {started.status}: {started.text()[:400]}")
+    entry = started.json()
+    expect(entry["stage"] == "waiting", f"a new booking was {entry['stage']}")
+    expect(
+        all(p["p_target_event"] is None for p in entry["passengers"]),
+        "a tracked booking carried an estimate without a model",
+    )
+    expect(http("POST", entries, request).status == 409, "one booking was tracked twice")
+
+    url = f"{entries}/{entry['entry_id']}"
+    chart = {"observed_at": now, "method": "chart_snapshot", "passengers": [{"final_status": "CNF"}] * 2}
+    early = http("PUT", f"{url}/outcome", chart)
+    expect(early.status == 422, f"a chart a month early answered {early.status}")
+    expect(early.json()["details"][0]["code"] == "TOO_EARLY_FOR_CHART", early.text()[:400])
+
+    consent = http("POST", entries, {**request, "contribute": True, "notice_version": "2026.1"})
+    expect(consent.status == 409, "a contribution was accepted under an unreviewed notice")
+
+    expect(http("DELETE", url).status == 200, "the tracked booking could not be deleted")
+    expect(http("GET", url).status == 404, "a deleted booking was still served")
+
+
 def check_pnr_shaped_id_is_not_a_lookup(base: str) -> None:
     reply = http("GET", f"{base}/v1/predictions/{PNR_SHAPED_ID}")
     expect(reply.status == 404, f"a PNR-shaped id answered {reply.status}")
@@ -531,6 +564,7 @@ def check_frontend_pages(base: str) -> None:
     pages = {
         "/": "Railway confirmation likelihood",
         "/history": "Kept reports",
+        "/journal": "Tracked bookings",
         "/about/methodology": "Prediction Methodology",
     }
     for path, marker in pages.items():
@@ -630,6 +664,7 @@ def main(argv: list[str] | None = None) -> int:
                     "backend: a field error uses the documented envelope",
                     "backend: a same-day prediction is refused",
                     "backend: store, reopen, list, delete and delete-again",
+                    "backend: a booking is tracked once, refused an early chart, and deleted",
                     "backend: a PNR-shaped id is not a lookup",
                     "backend: an unrouted path uses the documented envelope",
                     "backend: CORS allows the frontend origin",
@@ -640,6 +675,7 @@ def main(argv: list[str] | None = None) -> int:
             check_validation_envelope(backend_url)
             check_horizon_refusal(backend_url)
             check_history_round_trip(backend_url)
+            check_outcome_journal(backend_url)
             check_pnr_shaped_id_is_not_a_lookup(backend_url)
             check_unrouted_path_uses_the_envelope(backend_url)
             check_cors_allows_the_frontend_origin(backend_url, frontend_origin)
@@ -659,7 +695,7 @@ def main(argv: list[str] | None = None) -> int:
                 with running(frontend):
                     checks.extend(
                         [
-                            "frontend: the three pages render",
+                            "frontend: the pages render",
                             "frontend: the built bundle calls this backend",
                         ]
                     )
