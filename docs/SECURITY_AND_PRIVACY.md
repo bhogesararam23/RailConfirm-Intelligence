@@ -72,6 +72,24 @@ This is the one feature that can store submitted ticket data, so it is stated ex
   a PNR record even though no PNR is present, and the retention floor exists for that
   reason rather than for disk hygiene.
 
+## Outcome journal (ADR-0054)
+
+Off by default. When it is on, a person can track a booking until its chart is known.
+
+| Question | Answer |
+|---|---|
+| What is stored | Train, date, stations, class, quota, statuses with times, the estimate given at the start, the outcome, and any consent. No names, no PNR, no free text |
+| Why | To compare an estimate with what happened and, only with consent, to build the outcome data the project lacks |
+| Who can read it | Anyone using the machine. The routes refuse other machines, but there are no accounts |
+| How long | Until 60 days after the journey by default (14 to 365), or until deleted |
+| Where it goes | Nowhere, unless the person consented and an operator collects it into the local review workspace. No third party receives it |
+| How to withdraw | From the Tracked page. After the retention date, give an operator the submission identifier |
+
+- A status that is not a readable CNF, RAC or WL code is refused and not repeated, so a name or PNR typed there is neither stored nor logged.
+- Contribution stays closed until `RAILCONFIRM_CONSENT_NOTICE_REVIEWED_BY` names a person. Setting it is a statement that they reviewed the notice, not a technical switch.
+- Withdrawal removes the booking from every export in the workspace. The cohort batch keeps the record, marked withdrawn. The draft notice promises permanent erasure, so this difference has to be resolved before the notice is adopted.
+- `secure_delete` is on, with the same limits as for prediction history: side files and disk snapshots can hold older bytes.
+
 ## Research exports
 
 Research datasets should be de-identified and access-controlled. Remove raw PNRs and passenger names. Preserve source IDs, sampling methodology and transformation version without exposing credentials or private data. Small subgroup metrics may also reveal information and should be aggregated appropriately.

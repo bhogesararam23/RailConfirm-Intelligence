@@ -3150,3 +3150,47 @@ A review of the pull request for the entry above, before merging it.
 
 ### Open items
 - Eight advisories remain in Vitest and jsdom, which are test tools. Their fixes need Node.js 22.
+
+## 2026-12-24 — Outcome journal
+
+### Scope
+The missing first half of prospective collection: a way for a person to follow a booking to its chart and, with consent, contribute the outcome.
+
+### Added
+- `backend/railconfirm/journal/`, the `/v1/journal/*` routes and `POST /v1/operator/journal/collect`.
+- The Tracked page, the tracking panel below a report, and a collection card on the operator page.
+- `run_local.py --journal`. The demonstration turns the journal on and never collects from it.
+
+### Found on the way
+- The API did not allow `PUT` from a browser, so saving an outcome would have failed there while passing every server test.
+- The operator page said it held only synthetic fixtures whatever it held. It now follows the server.
+- The page header ran past the edge of a phone screen.
+- The consent notice promises permanent erasure, but a withdrawn record stays in the batch file, marked withdrawn. Not changed; recorded in ADR-0054 as a decision for the maintainer.
+
+### Decisions
+- ADR-0054.
+
+### Checks run
+- Backend in three parallel parts with coverage combined: 1,455 passed (420, 341 and 694), 93% coverage. `mypy` (63 files) and `ruff` clean.
+- Frontend: type check and lint clean, 173 unit tests, production build, 18 Playwright tests.
+- Full-stack smoke: 13 checks passed.
+- `python scripts/run_local.py --demo`: tracked two bookings and recorded an outcome in a browser, at desktop and phone widths.
+- The path from collection to export was exercised by automated tests with a simulated clock and invented bookings, because a real one takes until after a journey.
+
+### Open items
+- Hugging Face was searched again for reservation outcomes. No candidate was found; two datasets with "pnr" in their names were not opened.
+- No real booking has been collected and no dataset is approved.
+
+## 2026-12-24 — Review of the outcome journal
+
+### Defects found and fixed
+- Research consent could be given the evening before travel, when an early train's chart may already exist. It now closes two days before the journey. Private tracking is unchanged.
+- If collection stopped after writing the cohort file and before updating the journal, a later withdrawal did not reach the collected copy. The submission id is now saved in the journal first.
+- Correcting an outcome replaced the time it was seen with the current time.
+- The operator page hid the collection card on any failure. It now hides it only when the journal is off.
+
+### Checks run
+- Each defect was reproduced by a failing test before it was fixed.
+- Backend: 1,458 passed, 93% coverage. `mypy` and `ruff` clean.
+- Frontend: type check and lint clean, 175 unit tests, production build, 18 Playwright tests.
+- Full-stack smoke: 13 checks passed. Repository hygiene passed.

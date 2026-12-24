@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from railconfirm.data.operator import OperatorService
+    from railconfirm.journal.service import JournalService
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -161,11 +162,30 @@ class MaxBodySizeMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+def _open_journal(
+    engine: InferenceEngine, operator_service: OperatorService | None
+) -> JournalService:
+    """Open the journal file. A withdrawal must reach the cohort even when the operator
+    workbench is switched off, so the journal can open that workspace itself."""
+    from railconfirm.data.operator import OperatorService
+    from railconfirm.journal import JournalService, JournalStore
+
+    return JournalService(
+        JournalStore(settings.storage_dir / "journal.sqlite3"),
+        retention_days=settings.journal_retention_days,
+        notice_reviewed_by=settings.consent_notice_reviewed_by,
+        demonstration=engine.registry.demo_mode,
+        operator_service=lambda: operator_service
+        or OperatorService.from_directory(settings.operator_dir),
+    )
+
+
 def create_app(
     engine: InferenceEngine | None = None,
     prediction_store: PredictionStore | None = None,
     operator_service: OperatorService | None = None,
     operator_enabled: bool | None = None,
+    journal: JournalService | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application.
 
@@ -183,6 +203,9 @@ def create_app(
         ``settings.operator_dir`` if operator mode is enabled.
     operator_enabled:
         Optional explicit operator mode flag. Defaults to ``settings.operator_enabled`` (False).
+    journal:
+        Optional outcome journal. When omitted, one is opened only if
+        ``RAILCONFIRM_OUTCOME_JOURNAL`` is enabled.
     """
     configure_logging()
 
@@ -203,6 +226,10 @@ def create_app(
 
         resolved_operator_service = OperatorService.from_directory(settings.operator_dir)
 
+    resolved_journal = journal
+    if resolved_journal is None and settings.outcome_journal:
+        resolved_journal = _open_journal(resolved_engine, resolved_operator_service)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         # A lifespan, not a deprecated shutdown-event list: the store is opened for the
@@ -210,6 +237,8 @@ def create_app(
         yield
         if store is not None:
             store.close()
+        if resolved_journal is not None:
+            resolved_journal.store.close()
 
     app = FastAPI(
         title=settings.app_name,
@@ -228,6 +257,7 @@ def create_app(
     app.state.prediction_store = store
     app.state.operator_enabled = resolved_operator_enabled
     app.state.operator_service = resolved_operator_service
+    app.state.journal = resolved_journal
 
     # ── Middleware (outermost last) ────────────────────────────────────────────
     app.add_middleware(MaxBodySizeMiddleware, max_bytes=settings.max_request_bytes)
@@ -237,7 +267,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=settings.cors_allowed_origins,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Accept", "Content-Type", REQUEST_ID_HEADER],
         max_age=600,
     )
@@ -351,7 +381,7 @@ def create_app(
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content=_error_payload(
-                "Prediction history could not be read.",
+                "Stored data could not be read.",
                 [ErrorDetail(code=ReasonCode.STORAGE_UNAVAILABLE, message=str(exc))],
                 request,
             ),

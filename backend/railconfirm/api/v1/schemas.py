@@ -15,10 +15,11 @@ Key rules
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from railconfirm.data.longitudinal import CensoringReason, VerificationMethod
 from railconfirm.domain.exceptions import TemporalIntegrityError
 from railconfirm.domain.prediction import PredictionTarget
 from railconfirm.domain.validation import (
@@ -26,6 +27,7 @@ from railconfirm.domain.validation import (
     validate_station_code,
     validate_train_number,
 )
+from railconfirm.journal.models import ContributionState
 
 # Booking groups larger than this are not supported by the manual flow: the
 # independence baseline degrades and the response becomes unreadable, so the
@@ -468,6 +470,196 @@ class HealthResponse(BaseModel):
             "are stored. Empty when history is disabled — nothing is written by default."
         ),
     )
+    outcome_journal: dict[str, bool | int | str] = Field(
+        default_factory=dict,
+        description=(
+            "`enabled` and `retention_days` when this server can track a booking to its "
+            "outcome (ADR-0054). Empty when it cannot, which is the default."
+        ),
+    )
+
+
+# ── Outcome journal schemas (ADR-0054) ─────────────────────────────────────────
+
+
+class JournalPassengerRequest(BaseModel):
+    """A passenger's statuses when tracking starts."""
+
+    original_status: str = Field(..., min_length=1, max_length=_STATUS_MAX_LENGTH)
+    current_status: str = Field(..., min_length=1, max_length=_STATUS_MAX_LENGTH)
+
+
+class _ObservedNowOrEarlier(BaseModel):
+    observed_at: datetime = Field(
+        ..., description="When this was seen, ISO-8601 with a UTC offset. Not in the future."
+    )
+
+    @field_validator("observed_at")
+    @classmethod
+    def require_offset(cls, v: datetime) -> datetime:
+        return _require_aware(v, "observed_at")
+
+
+class JournalEnrolRequest(_ObservedNowOrEarlier):
+    """POST /v1/journal/entries body."""
+
+    journey: JourneyRequest
+    target: PredictionTarget = PredictionTarget.FINAL_CHART_CNF
+    passengers: list[JournalPassengerRequest] = Field(
+        ..., min_length=1, max_length=MAX_PASSENGERS_PER_REQUEST
+    )
+    contribute: bool = Field(
+        default=False,
+        description=(
+            "Consent to research use under the notice in `notice_version`. It cannot be "
+            "added later, because by then the outcome could influence the choice."
+        ),
+    )
+    notice_version: str | None = Field(
+        default=None, max_length=20, description="The notice that was shown to the contributor."
+    )
+
+
+class JournalObservationRequest(_ObservedNowOrEarlier):
+    """One status per passenger, in the order they were enrolled."""
+
+    statuses: list[Annotated[str, Field(min_length=1, max_length=_STATUS_MAX_LENGTH)]] = Field(
+        ..., min_length=1, max_length=MAX_PASSENGERS_PER_REQUEST
+    )
+
+
+class JournalPassengerOutcomeRequest(BaseModel):
+    """Exactly one of the two fields."""
+
+    final_status: str | None = Field(default=None, min_length=1, max_length=_STATUS_MAX_LENGTH)
+    no_outcome_reason: CensoringReason | None = Field(
+        default=None,
+        description="user_cancelled, train_cancelled or chart_not_recorded.",
+    )
+
+
+class JournalOutcomeRequest(_ObservedNowOrEarlier):
+    """PUT /v1/journal/entries/{entry_id}/outcome body."""
+
+    method: VerificationMethod = Field(
+        ...,
+        description=(
+            "How the outcome was learned: chart_snapshot, sms_confirmation, status_enquiry "
+            "or passenger_submission (from memory)."
+        ),
+    )
+    passengers: list[JournalPassengerOutcomeRequest] = Field(
+        ..., min_length=1, max_length=MAX_PASSENGERS_PER_REQUEST
+    )
+
+
+class JournalPassenger(BaseModel):
+    original_status: str
+    p_target_event: float | None = Field(
+        description="The estimate frozen when tracking began. Null when the server abstained."
+    )
+    abstention_reason: str | None
+    final_status: str | None
+    no_outcome_reason: CensoringReason | None
+    target_event_happened: bool | None = Field(
+        description="Whether the estimated event came true; null until there is an outcome."
+    )
+
+
+class JournalObservation(BaseModel):
+    observed_at: datetime
+    statuses: list[str]
+
+
+class JournalOutcome(BaseModel):
+    observed_at: datetime
+    method: VerificationMethod
+    corrections: int = Field(description="How many times the recorded outcome was replaced.")
+
+
+class JournalContribution(BaseModel):
+    state: ContributionState
+    notice_version: str | None
+    submission_id: str | None = Field(
+        description="Identifier for a withdrawal request, once the booking was collected."
+    )
+
+
+class JournalEntryResponse(BaseModel):
+    """One tracked booking."""
+
+    entry_id: str
+    stage: str = Field(description="waiting, outcome_due or recorded.")
+    enrolled_at: datetime
+    expires_at: datetime
+    is_demonstration: bool = Field(
+        description="True when the estimate is synthetic. Such an entry is never collected."
+    )
+    train_number: str
+    journey_date: date
+    boarding_station: str
+    destination_station: str
+    class_code: str
+    quota_code: str
+    target: str
+    model_version: str
+    registry_status: str
+    passengers: list[JournalPassenger]
+    observations: list[JournalObservation]
+    outcome: JournalOutcome | None
+    contribution: JournalContribution
+
+
+class JournalEntriesResponse(BaseModel):
+    entries: list[JournalEntryResponse]
+    count: int
+
+
+class JournalConsentNotice(BaseModel):
+    version: str
+    text: str
+    reviewed_by: str | None = Field(
+        description="Who adopted the notice. Null means it is still an unreviewed draft."
+    )
+
+
+class JournalSummaryResponse(BaseModel):
+    """GET /v1/journal/summary response."""
+
+    retention_days: int
+    tracked: int
+    waiting: int
+    outcome_due: int
+    recorded: int
+    contribution_available: bool
+    contribution_blocked_by: str | None = Field(
+        description="demonstration, notice_not_reviewed, or null."
+    )
+    ready_for_collection: int
+    consented_waiting: int
+    left_before_collection: int = Field(
+        description=(
+            "Consented bookings that were withdrawn, deleted or expired before collection. "
+            "A count only; it says how many the cohort is missing."
+        )
+    )
+    notice: JournalConsentNotice
+
+
+class JournalWithdrawalResponse(BaseModel):
+    entry_id: str
+    cohort_record: str = Field(
+        description=(
+            "What happened to the collected copy: none (never collected), withdrawn, "
+            "already_withdrawn, or not_found."
+        )
+    )
+
+
+class JournalCollectionResponse(BaseModel):
+    batch_id: str
+    collected: int
+    without_outcome: int
 
 
 # ── Operator workbench schemas (ADR-0050) ──────────────────────────────────────

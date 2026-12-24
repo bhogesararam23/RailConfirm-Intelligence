@@ -30,6 +30,7 @@ import { BatchAuditView } from '@/components/operator/BatchAuditView';
 import { SubmissionReviewView } from '@/components/operator/SubmissionReviewView';
 import { WithdrawalLineageView } from '@/components/operator/WithdrawalLineageView';
 import { RehearsalView } from '@/components/operator/RehearsalView';
+import { JournalCollectionCard } from '@/components/operator/JournalCollectionCard';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 
 type TabKey = 'overview' | 'audit' | 'review' | 'lineage' | 'rehearsal';
@@ -340,7 +341,7 @@ export default function OperatorPage() {
         </div>
       </div>
 
-      <OperatorBanner />
+      <OperatorBanner syntheticOnly={status?.is_synthetic_environment ?? true} />
 
       {error && (
         <div role="alert" className="rounded-md border border-rose-300 bg-rose-50 p-4 text-sm text-rose-800">
@@ -369,6 +370,8 @@ export default function OperatorPage() {
           isRehearsing={isRehearsing}
         />
       )}
+
+      <JournalCollectionCard onCollected={loadInitialData} />
 
       {/* Tabs */}
       <div className="border-b border-gray-200">

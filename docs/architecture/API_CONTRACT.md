@@ -28,6 +28,15 @@ Status: describes the implemented `/v1` surface of `backend/railconfirm/api/`. F
 | `GET /v1/predictions/{prediction_id}` | Reopen a stored report by the internal id that served it (ADR-0012) |
 | `GET /v1/predictions` | List kept reports as ids, clocks and provenance only (ADR-0015) |
 | `DELETE /v1/predictions/{prediction_id}` | Remove one kept report now instead of waiting for retention (ADR-0015, ADR-0040) |
+| `GET /v1/journal/summary` | Journal counts, whether contribution is open, and the consent notice (ADR-0054) |
+| `GET /v1/journal/entries` | Tracked bookings, newest first (ADR-0054) |
+| `POST /v1/journal/entries` | Start tracking a booking before the day of travel (ADR-0054) |
+| `GET /v1/journal/entries/{entry_id}` | One tracked booking (ADR-0054) |
+| `POST /v1/journal/entries/{entry_id}/observations` | Add a later status check (ADR-0054) |
+| `PUT /v1/journal/entries/{entry_id}/outcome` | Record or correct the outcome (ADR-0054) |
+| `DELETE /v1/journal/entries/{entry_id}/contribution` | Withdraw from research and keep tracking (ADR-0054) |
+| `DELETE /v1/journal/entries/{entry_id}` | Delete a booking, withdrawing it from research first (ADR-0054) |
+| `POST /v1/operator/journal/collect` | Move every settled, consented booking into operator review (ADR-0054) |
 | `GET /v1/operator/status` | Current workbench status, batch counts, loopback and configuration state (ADR-0050) |
 | `GET /v1/operator/batches` | List registered prospective batches with counts and PII scan status (ADR-0050) |
 | `POST /v1/operator/batches/seed` | Seed an isolated deterministic synthetic prospective batch fixture (ADR-0050) |
@@ -228,13 +237,41 @@ backend has answered, because a delete that did not happen must not look like on
     "max_artifact_bytes": 4194304,
     "max_request_bytes": 65536
   },
-  "prediction_history": {}
+  "prediction_history": {},
+  "outcome_journal": {}
 }
 ```
 
 `model_available` is true only when a promoted artifact passed validation for the default target. It stays `false` on a demonstration server, where `demonstration_mode` is `true` and `registry_status` is `demonstration`. `min_sample_threshold` is the threshold of the estimator that would actually serve the next prediction, which is the promoted artifact's own value when one is ready.
 
 `prediction_history` is `{}` when this server keeps no reports — the default. When history is enabled it carries `enabled`, `retention_days` and `stored_reports`, because an interface that offers to save a report has to know whether saving is possible here before it offers.
+
+`outcome_journal` is `{}` when bookings cannot be tracked here, which is the default. Otherwise it carries `enabled` and `retention_days`.
+
+## Outcome journal (ADR-0054)
+
+Every route answers loopback clients only, and refuses with `403 JOURNAL_DISABLED` unless `RAILCONFIRM_OUTCOME_JOURNAL=true`.
+
+Start tracking:
+
+```json
+{
+  "journey": { "train_number": "12301", "journey_date": "2027-01-15", "boarding_station": "NDLS", "destination_station": "HWH", "class_code": "SL", "quota_code": "GN" },
+  "target": "final_chart_cnf",
+  "passengers": [{ "original_status": "GNWL/45", "current_status": "GNWL/12" }],
+  "observed_at": "2026-12-24T09:30:00+05:30",
+  "contribute": false,
+  "notice_version": null
+}
+```
+
+- The server computes the estimate itself and freezes it. Each passenger's `p_target_event` is null when it abstained.
+- `contribute: true` needs the `notice_version` from the summary, and is refused while `contribution_available` is false. The last day for it is two days before the journey, because the first charts can exist the evening before travel, and it cannot be set later.
+- A status check sends `observed_at` and `statuses`, one per passenger in the original order.
+- An outcome sends `observed_at`, `method` (`chart_snapshot`, `sms_confirmation`, `status_enquiry` or `passenger_submission`) and, for each passenger, either `final_status` or `no_outcome_reason` (`user_cancelled`, `train_cancelled` or `chart_not_recorded`).
+- `stage` is `waiting`, `outcome_due` from the day before the journey, or `recorded`.
+- `target_event_happened` is null whenever there is no final status. A cancelled ticket is not a failed estimate.
+- Deleting or withdrawing returns `cohort_record`: `none`, `withdrawn`, `already_withdrawn` or `not_found`.
 
 ## Errors
 
@@ -272,6 +309,13 @@ All handled errors use one envelope, including an unrouted path and a disallowed
 | `400` | `PERSONAL_DATA_DETECTED` | A submitted reviewer id or rationale (or an export row) failed the personal-data scan; nothing was persisted (ADR-0051) |
 | `422` | `INVALID_OPERATOR_INPUT` | An operator identifier, action or bounded body field failed validation (ADR-0051) |
 | `422` | `RECONCILIATION_FAILED` | A reconcile request could not be applied, e.g. the export is not stale or the batch state does not permit purging (ADR-0051) |
+| `403` | `JOURNAL_DISABLED`, `LOCAL_JOURNAL_REQUIRED` | The outcome journal is off, or the client is not on this machine |
+| `404` | `JOURNAL_ENTRY_NOT_FOUND` | No tracked booking has this id, or its retention date has passed |
+| `409` | `ALREADY_TRACKED`, `ALREADY_COLLECTED`, `OUTCOME_ALREADY_RECORDED` | The booking is already there, or is past the point where this change is allowed |
+| `409` | `CONTRIBUTION_UNAVAILABLE`, `COLLECTION_BLOCKED`, `PSEUDONYM_SALT_REQUIRED` | Research contribution is not open on this server, or collection has no salt |
+| `409` | `COHORT_UNAVAILABLE` | The research cohort file could not be read or updated. The journal is unchanged |
+| `422` | `TOO_LATE_TO_ENROL`, `TOO_LATE_TO_CONTRIBUTE`, `TOO_EARLY_FOR_CHART`, `AFTER_JOURNEY`, `OBSERVATION_IN_FUTURE`, `OBSERVATION_OUT_OF_ORDER` | The dates do not allow this |
+| `422` | `UNREADABLE_STATUS`, `PASSENGER_COUNT_MISMATCH`, `INCOMPLETE_OUTCOME`, `UNSUPPORTED_REASON`, `UNSUPPORTED_METHOD`, `NOTICE_VERSION_MISMATCH` | The content cannot be accepted. Rejected status text is not repeated |
 
 Unknown statuses, unsupported categories, an unavailable model and insufficient evidence are **not** HTTP errors: they are `200` responses carrying an abstention, so a client can present the limitation instead of guessing from a failure.
 
@@ -284,7 +328,7 @@ The operator endpoints (`/v1/operator/*`) expose prospective data governance, ba
 **Security and Boundary Rules:**
 1. **Disabled by Default:** The endpoints refuse all requests with `403 OPERATOR_DISABLED` unless `RAILCONFIRM_OPERATOR_ENABLED=true` is explicitly configured.
 2. **Strict Loopback Binding:** The endpoints refuse requests from non-loopback client IPs with `403 LOCAL_OPERATOR_REQUIRED`. This limits exposure to the same machine; it is **not** user authentication.
-3. **Synthetic Governance Simulation:** All batches inspected and rehearsal runs executed operate on local synthetic fixtures. They do not constitute real railway data or authorize a real-world pilot.
+3. **Synthetic Unless Contributed:** Seeded batches and rehearsal runs are synthetic. The only batch that can hold real participants is `JOURNAL_COHORT` (ADR-0054), and `is_synthetic_environment` is false once it exists. Synthetic batches do not constitute real railway data or authorize a real-world pilot.
 4. **No PII Persistence:** Submissions are pseudonymized (`anon_*`). Every persisted operator field and every export path is scanned; a refused field returns `400 PERSONAL_DATA_DETECTED` and is not written. Participant withdrawal purges or marks records stale across exports.
 5. **Withdrawal Is Terminal:** `POST .../withdraw` is the only audited withdrawal route. A review request against a withdrawn submission is refused with `409 CONSENT_WITHDRAWN`; no review action (`approved`, `rejected`, `quarantined`) is accepted for it, and it stays excluded from every export (ADR-0052).
 6. **Non-Destructive Seeding:** `POST /v1/operator/batches/seed` refuses to overwrite an existing batch, returning `409 BATCH_ALREADY_EXISTS`.
@@ -306,6 +350,7 @@ Version changes that alter probability semantics, outcome classes, data retentio
 
 Recent contract changes:
 
+- `/v1/journal/*`, `POST /v1/operator/journal/collect` and `outcome_journal` in `/v1/health` added (ADR-0054). Existing responses are otherwise unchanged.
 - `is_demonstration` and `demonstration_notice` added to prediction responses, `demonstration_mode` to `/v1/health`, and `demonstration` to the `registry_status` values. An ordinary server's answers are otherwise unchanged. ADR-0053.
 - `target`, `registry_status` and per-passenger `basis` added; `prediction_at` and `current_status_observed_at` now require a UTC offset; `passengers` capped at 6; `evidence_coverage` can be `partial`; errors moved to the single envelope above. ADR-0009.
 - `persist` on the request and `stored` / `report_url` / `retention_expires_at` on the response added, with `GET /v1/predictions/{prediction_id}` and `prediction_history` in `/v1/health`; nothing is stored unless the server enables history *and* the request asks. ADR-0012.

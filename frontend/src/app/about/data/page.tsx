@@ -45,6 +45,14 @@ export default function DataGovernancePage() {
             whether it was actually kept — the request alone does not.
           </li>
           <li>
+            <strong>Tracking a booking is a separate choice:</strong> the outcome journal is
+            off unless the backend enables it, and answers only on the machine it runs on.
+            It keeps the journey, the statuses you add and what the chart said, in its own
+            file, until its retention date (60 days after the journey by default). Offering
+            a booking to research is a second choice, made before the outcome is known and
+            withdrawable later (ADR-0054).
+          </li>
+          <li>
             <strong>Zero secrets in Git:</strong> no API tokens, personal records or
             unapproved data dumps are committed to this repository.
           </li>

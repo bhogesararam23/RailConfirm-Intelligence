@@ -180,6 +180,8 @@ export interface HealthResponse {
    * offers to save should say whether saving is possible here.
    */
   prediction_history?: Record<string, boolean | number | string>;
+  /** `enabled` and `retention_days` when bookings can be tracked here (ADR-0054). */
+  outcome_journal?: Record<string, boolean | number | string>;
 }
 
 /** One field-level problem in a failed request. */

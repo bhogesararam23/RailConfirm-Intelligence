@@ -3,8 +3,8 @@
 Status: this describes what the repository runs, not what it intends to run. Where a
 layer below is still a plan, it says so.
 
-Current totals on a developer machine: **1,400 backend tests** at 92.84% total coverage
-(--cov-fail-under=90), **158 frontend tests**, **15 Playwright real-browser E2E user journey tests**,
+Current totals on a developer machine: **1,458 backend tests** at 93% total coverage
+(--cov-fail-under=90), **175 frontend tests**, **18 Playwright real-browser E2E user journey tests**,
 running backend, and one **full-stack smoke script** that starts both processes. Every
 suite below that exercises the model pipeline uses clearly-labelled synthetic fixtures;
 none of them measures railway accuracy, because there is no approved real dataset.
@@ -50,6 +50,8 @@ under `next start` on loopback ports, then checks over real sockets:
 - a `prediction_at` on the journey date is refused with `INVALID_PREDICTION_AT`;
 - store, reopen, list, delete and delete-again behave as documented, the listing summary
   carries only the five non-ticket fields, and a delete returns no body;
+- a booking is tracked once, is refused a chart a month early and a contribution under an
+  unreviewed notice, and is gone after a delete (ADR-0054);
 - a PNR-shaped id is a 404 `not_found`, not a lookup;
 - an unrouted path uses the same error envelope;
 - the CORS preflight allows the frontend origin;

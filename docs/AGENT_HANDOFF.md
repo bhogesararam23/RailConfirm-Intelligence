@@ -16,7 +16,7 @@ Do not assume any of the following exist, because none do: an accuracy figure, a
 |---|---|---|
 | Domain contracts, status mapping v1.1.0, temporal integrity rules, abstention reasons, API contract and error envelope (including unrouted paths), dataset loader/validator/manifest/verification, a training gate that enforces **technical eligibility** and passes on only validated rows, chronological splitting, **rolling-origin evaluation with per-cutoff refitting**, **frozen-artifact decay across successive horizons (ADR-0018)**, **paired baseline-vs-candidate comparison judged on the locked period with a pre-declared exact sign test (ADR-0021, ADR-0039)**, one shared as-of status rule across fit/score/serve, **two estimators behind one response shape, with a second artifact format and load-time estimator/format/band agreement (ADR-0020)**, artifact registry with promotion gate and load-time cohort-contract check, baseline fitting and target-event evaluation with deterministic reports, **logistic calibration fitted on the validation partition, embedded only when it strictly improves it and always measured on the locked test (ADR-0017)**, **subgroup calibration measured per segment with a row floor on the claim (ADR-0019)**, opt-in prediction history with list and per-row deletion, **group outcome distribution & queue-clearing bounds (ADR-0016)**, **group-event scoring in scorecards**, a deterministic offline synthetic lifecycle rehearsal (`prospective rehearsal`, ADR-0049) reporting a fail-closed per-gate readiness result, frontend written and tested against the shipped contract, CI | Historical-frequency baseline and the cohort-position estimator (neither ever loaded with real data), the training and evaluation pipeline (never run on approved data), calibration (fitted only on labelled synthetic rows, so no railway probability has ever been corrected), frozen-artifact decay (the ordering is measurable now, but only ever over synthetic periods), group outcomes (Poisson-binomial baseline and queue bounds, never evaluated on real multi-passenger data), prediction history (never enabled by default, so untested against concurrent real users) | A per-segment calibration correction, empirical copula/correlation group model, label feedback on stored reports, approved dataset, promoted artifact |
 
-1,400 backend tests, 158 frontend tests, 15 Playwright real-browser E2E tests, 12 live cross-stack socket checks behind `python scripts/smoke_full_stack.py`. CI runs five jobs, including full-stack socket smoke and headless Playwright Chromium E2E (ADR-0027, ADR-0041). These counts were last verified locally on the ADR-0053 working tree — re-check CI rather than trust this line.
+1,458 backend tests, 175 frontend tests, 18 Playwright real-browser E2E tests, 13 live cross-stack socket checks behind `python scripts/smoke_full_stack.py`. CI runs five jobs, including full-stack socket smoke and headless Playwright Chromium E2E (ADR-0027, ADR-0041). These counts were last verified locally on the ADR-0054 working tree — re-check CI rather than trust this line.
 
 ## Read first
 
@@ -109,10 +109,10 @@ In order, based on the actual repository:
    distributions and sequential queue-clearing comonotonic bounds are implemented and
    evaluated with group Brier scores in `score_partition()`. Once real multi-passenger booking
    data is approved, fit and evaluate parametric joint models against real correlation.
-6. **Label feedback on stored reports.** History now exists, so "what did the chart
-   actually say?" has something to attach to. Design the consent, retention, sampling-bias
-   and verification story before writing the route — ADR-0012 lists this as a consequence
-   of storage, not as permission to collect.
+6. **Open the outcome journal to contributors.** The software is built (ADR-0054) and has
+   collected nothing. What remains is for people: review the consent notice, decide whether
+   withdrawal must erase the record rather than mark it, set the reviewer and the salt, and
+   recruit. Do not set `RAILCONFIRM_CONSENT_NOTICE_REVIEWED_BY` on anyone's behalf.
 7. **Multi-user access boundaries for history**, if history is ever to be enabled by
    default. Listing and per-row deletion are implemented (ADR-0015); multi-user isolation
    or authentication is what would be needed before enabling history by default.
@@ -134,6 +134,7 @@ In order, based on the actual repository:
 - Show a structured abstention when no validated model or source is available; never return `200 OK` with a fabricated probability.
 - Keep synthetic fixtures labelled and out of any real-world performance claim.
 - Demonstration mode is a separate registry state, never `ready` (ADR-0053). Do not let one server mix demonstration and real artifacts, do not drop a label from any surface that shows a figure, and do not grant the demonstration permission from the artifact file.
+- The outcome journal's sampling rules are what make its data usable (ADR-0054). Do not add enrolment after the fact, consent after enrolment, operator picking, a `verified` label or an accuracy score.
 - Do not make storage happen by one switch. A report is kept only when the server enables history *and* the request asks; do not default `RAILCONFIRM_PERSIST_PREDICTIONS` on, do not store by default in tests that a reader might mistake for the product, and never widen `DENIED_KEYS` without a recorded privacy decision.
 - Update the changelog and session log; create a sequential ADR for material decisions.
 - Prefer meaningful commits; never manufacture commit count.

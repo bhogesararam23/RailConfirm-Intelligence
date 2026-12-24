@@ -8,6 +8,8 @@ The format is inspired by Keep a Changelog; dates use ISO 8601.
 
 ### Added
 
+- **Outcome journal** (`backend/railconfirm/journal/`, `/v1/journal/*`, the `/journal` page, ADR-0054). Track a booking from before its chart is prepared, add status checks, and record what the chart said next to the estimate given at the start. Off by default (`RAILCONFIRM_OUTCOME_JOURNAL=true` or `run_local.py --journal`), loopback only, no free text, removed 60 days after the journey by default.
+- **Research contribution from the journal.** Chosen when tracking starts, withdrawable later, and refused until `RAILCONFIRM_CONSENT_NOTICE_REVIEWED_BY` names who adopted the consent notice. The operator page collects every settled booking at once into `JOURNAL_COHORT` for review, including those whose outcome never arrived.
 - **One-command local run** (`scripts/run_local.py`, ADR-0053). Installs both halves, starts them on loopback with matching settings and stops both on Ctrl-C. Options: `--demo`, `--api-only`, `--backend-port`, `--frontend-port`.
 - **Labelled synthetic demonstration** (`backend/railconfirm/demo/`, ADR-0053). `python -m railconfirm.demo build` generates bookings and takes them through the ordinary validation, gate, comparison, fitting and calibration code. A server started with `RAILCONFIRM_DEMO_MODE=true` answers from the result. Off by default, never reported as `ready` or `model_available`, and never mixed with real artifacts. The responses carry `is_demonstration` and `demonstration_notice`; the pages show a banner, a notice and a badge beside each figure.
 - `RAILCONFIRM_ACTIVE_MODEL_VERSION_CNF_OR_RAC`, so one server can answer both targets.

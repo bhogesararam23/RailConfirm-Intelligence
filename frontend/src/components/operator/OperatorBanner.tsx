@@ -1,6 +1,27 @@
 import React from 'react';
 
-export function OperatorBanner() {
+/**
+ * `syntheticOnly` comes from the server. Once a contributed cohort is in the workspace,
+ * saying "synthetic fixtures only" would be false in the way that matters most.
+ */
+export function OperatorBanner({ syntheticOnly = true }: { syntheticOnly?: boolean }) {
+  if (!syntheticOnly) {
+    return (
+      <div
+        role="region"
+        aria-label="Operator safety and privacy notice"
+        className="mb-6 rounded-lg border-2 border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
+      >
+        <p className="font-semibold">This workspace holds contributed bookings</p>
+        <p className="mt-1">
+          <code>JOURNAL_COHORT</code> came from people who consented to research use. Their
+          outcomes are self-reported, so approve one only after checking it. Approval here does{' '}
+          <strong>not</strong> approve the dataset: that is a separate, signed manifest.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div
       role="region"
