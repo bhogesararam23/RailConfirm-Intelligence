@@ -43,7 +43,7 @@ export default function MethodologyPage() {
       <section className="space-y-3">
         <h2 className="text-lg font-semibold text-gray-900">4. Current Build Status (Local-First)</h2>
         <p className="text-sm leading-relaxed text-gray-700">
-          Under ADR-0007, the current build operates in a local-first environment without live IRCTC connections. When no approved historical model artifact is loaded, the engine abstains rather than inventing speculative percentage numbers.
+          Under ADR-0007, the current build operates in a local-first environment without live IRCTC connections. When no approved historical model artifact is loaded, the engine abstains rather than inventing speculative percentage numbers. Demonstration mode is separate: it runs the same arithmetic on computer-generated bookings to show how the software works, and every figure it produces is labelled synthetic (ADR-0053).
         </p>
       </section>
     </div>

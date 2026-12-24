@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ApiFailure, deleteStoredPrediction, fetchStoredReports } from '@/lib/api';
+import { SyntheticBadge } from '@/components/ui/SyntheticBadge';
+import { isDemonstrationVersion } from '@/lib/demonstration';
 import type { StoredReportsResponse } from '@/lib/types';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 
@@ -270,6 +272,11 @@ export function HistoryList() {
                 <p className="mt-1 text-xs text-gray-600">
                   target {report.target} · model {report.model_version}
                 </p>
+                {isDemonstrationVersion(report.model_version) && (
+                  <p className="mt-1">
+                    <SyntheticBadge />
+                  </p>
+                )}
                 <p className="text-xs text-gray-500">
                   kept {report.recorded_at} · retrievable until {report.retention_expires_at}
                 </p>

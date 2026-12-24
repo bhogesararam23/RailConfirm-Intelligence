@@ -5,6 +5,8 @@ import Link from 'next/link';
 import type { PredictionResponse } from '@/lib/types';
 import { PassengerOutcomeCard } from './PassengerOutcomeCard';
 import { GroupOutcomeCard } from './GroupOutcomeCard';
+import { SyntheticBadge } from '@/components/ui/SyntheticBadge';
+import { DEMONSTRATION_FALLBACK_NOTICE } from '@/lib/demonstration';
 import { formatEvidenceCoverage, formatTimestamp } from '@/lib/statusUtils';
 
 interface PredictionResultProps {
@@ -45,6 +47,7 @@ export function PredictionResult({
   isStoredReportPage = false,
 }: PredictionResultProps) {
   const [copied, setCopied] = useState(false);
+  const isDemonstration = result.is_demonstration === true;
   const supportedCount = result.passenger_outcomes.filter((p) => p.is_supported).length;
   const coverageTone =
     result.evidence_coverage === 'sufficient'
@@ -67,6 +70,14 @@ export function PredictionResult({
 
   return (
     <div className="space-y-6">
+      {isDemonstration && (
+        <p
+          role="note"
+          className="rounded-lg border border-amber-400 bg-amber-100 p-4 text-sm font-medium text-amber-950"
+        >
+          {result.demonstration_notice ?? DEMONSTRATION_FALLBACK_NOTICE}
+        </p>
+      )}
       <div className="rounded-lg border border-gray-200 bg-white p-5 shadow-sm print-break-inside-avoid">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
@@ -75,6 +86,7 @@ export function PredictionResult({
               <span className={`rounded px-2.5 py-0.5 text-xs font-semibold ${coverageTone}`}>
                 {formatEvidenceCoverage(result.evidence_coverage)}
               </span>
+              {isDemonstration && <SyntheticBadge />}
             </div>
             <p className="mt-1 text-xs text-gray-500">
               {supportedCount} of {result.passenger_count}{' '}
@@ -166,6 +178,7 @@ export function PredictionResult({
               index={index}
               outcome={outcome}
               target={result.target}
+              isDemonstration={isDemonstration}
             />
           ))}
         </div>
@@ -175,6 +188,7 @@ export function PredictionResult({
         <GroupOutcomeCard
           group={result.group_outcome}
           passengerCount={result.passenger_count}
+          isDemonstration={isDemonstration}
         />
       )}
 

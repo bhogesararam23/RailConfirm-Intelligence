@@ -148,7 +148,7 @@ export function describeBasis(basis: string | null | undefined): string {
   const fallback = basis.includes('exact_status_match=false');
   const parts = [
     cohort ? `Cohort ${cohort.split('/').join(' / ')}` : 'Cohort unnamed',
-    n ? `${n} historical records` : 'record count unavailable',
+    n ? `${n} ${basis.includes('synthetic=true') ? 'computer-generated' : 'historical'} records` : 'record count unavailable',
     fallback
       ? 'broad fallback, not a status-specific match'
       : 'exact status match',

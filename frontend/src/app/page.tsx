@@ -109,9 +109,22 @@ const PRESET_SCENARIOS: PresetScenario[] = [
       quota_code: 'TQ',
     },
     passengers: [
-      { original_status: 'CKWL/12', current_status: 'CKWL/5' },
-      { original_status: 'CKWL/13', current_status: 'CKWL/6' },
+      { original_status: 'TQWL/12', current_status: 'TQWL/5' },
+      { original_status: 'TQWL/13', current_status: 'TQWL/6' },
     ],
+  },
+  {
+    id: 'unmapped_code',
+    title: 'Unmapped status code',
+    tag: '1 pax · 3A / TQ',
+    journey: {
+      train_number: '12259',
+      boarding_station: 'SDAH',
+      destination_station: 'BKN',
+      class_code: '3A',
+      quota_code: 'TQ',
+    },
+    passengers: [{ original_status: 'CKWL/12', current_status: 'CKWL/5' }],
   },
 ];
 

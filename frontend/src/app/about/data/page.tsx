@@ -76,7 +76,9 @@ export default function DataGovernancePage() {
           The intake pipeline exists — loader, validator, manifest generation and
           verification — but nothing has passed review. The estimates this product can
           produce are therefore abstentions, and the synthetic fixtures in the test
-          suite exist to check the software, never to demonstrate real-world accuracy.
+          suite exist to check the software, never to demonstrate real-world accuracy. The
+          one exception is a server started in demonstration mode: it shows figures
+          computed from generated bookings and labels each one as synthetic (ADR-0053).
         </p>
       </section>
     </div>

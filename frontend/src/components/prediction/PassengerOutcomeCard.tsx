@@ -4,6 +4,7 @@ import React from 'react';
 import type { PassengerOutcome, PredictionTarget } from '@/lib/types';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { ProbabilityBar } from '@/components/ui/ProbabilityBar';
+import { SyntheticBadge } from '@/components/ui/SyntheticBadge';
 import { AbstentionCard } from '@/components/ui/AbstentionCard';
 import { describeBasis, formatProbability } from '@/lib/statusUtils';
 
@@ -12,6 +13,8 @@ interface PassengerOutcomeCardProps {
   outcome: PassengerOutcome;
   /** The target the report answers, so the headline figure names its own event. */
   target: PredictionTarget;
+  /** Every figure on the card came from generated rows (ADR-0053). */
+  isDemonstration?: boolean;
 }
 
 const TARGET_EVENT_LABELS: Record<PredictionTarget, string> = {
@@ -41,7 +44,12 @@ const TARGET_EVENT_NOTES: Record<PredictionTarget, string> = {
  * distribution stays beside it, because the headline is a sum over classes and a reader
  * is entitled to see the parts.
  */
-export function PassengerOutcomeCard({ index, outcome, target }: PassengerOutcomeCardProps) {
+export function PassengerOutcomeCard({
+  index,
+  outcome,
+  target,
+  isDemonstration = false,
+}: PassengerOutcomeCardProps) {
   return (
     <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-2">
@@ -75,9 +83,12 @@ export function PassengerOutcomeCard({ index, outcome, target }: PassengerOutcom
       {outcome.is_supported ? (
         <div className="space-y-3">
           <div className="rounded-md border border-blue-100 bg-blue-50/60 p-3">
-            <p className="text-xs font-medium text-gray-700">
-              {TARGET_EVENT_LABELS[target]}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-medium text-gray-700">
+                {TARGET_EVENT_LABELS[target]}
+              </p>
+              {isDemonstration && <SyntheticBadge />}
+            </div>
             <p className="text-2xl font-bold text-gray-900" data-testid="target-event-probability">
               {formatProbability(outcome.p_target_event)}
             </p>
