@@ -10,6 +10,7 @@ import { configuredApiUrl, isLoopbackApi } from '@/lib/api';
 import { JourneyForm } from '@/components/prediction/JourneyForm';
 import { PassengerList } from '@/components/prediction/PassengerList';
 import { PredictionResult } from '@/components/prediction/PredictionResult';
+import { TrackBookingPanel } from '@/components/journal/TrackBookingPanel';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { ErrorBanner } from '@/components/ui/ErrorBanner';
 
@@ -135,6 +136,8 @@ export default function HomePage() {
   const [persist, setPersist] = useState(false);
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+  /** The request behind the report on screen, so tracking uses what was actually asked. */
+  const [answered, setAnswered] = useState<PredictionRequest | null>(null);
   const [announcement, setAnnouncement] = useState<string>('');
 
   const {
@@ -202,6 +205,7 @@ export default function HomePage() {
       persist,
     };
 
+    setAnswered(request);
     await submit(request);
   };
 
@@ -305,7 +309,10 @@ export default function HomePage() {
       )}
 
       {state === 'success' && result ? (
-        <PredictionResult result={result} onReset={handleReset} />
+        <>
+          <PredictionResult result={result} onReset={handleReset} />
+          {answered && <TrackBookingPanel request={answered} />}
+        </>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-6" noValidate>
           <div className="rounded-lg border border-blue-100 bg-blue-50/60 p-4 text-xs text-blue-900">

@@ -28,6 +28,9 @@ const BACKEND_URL = `http://127.0.0.1:${BACKEND_PORT}`;
 // inherit the batches, reviews or exports of a previous run.
 const OPERATOR_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'railconfirm-operator-e2e-'));
 
+// Fresh for the same reason: the journal refuses to track one booking twice.
+const STORAGE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'railconfirm-storage-e2e-'));
+
 const BACKEND_DIR = path.resolve(__dirname, '../backend');
 const CORS_ORIGINS = JSON.stringify([`http://localhost:${FRONTEND_PORT}`, FRONTEND_URL]);
 
@@ -70,6 +73,10 @@ export default defineConfig({
         RAILCONFIRM_PERSIST_PREDICTIONS: 'true',
         RAILCONFIRM_OPERATOR_ENABLED: 'true',
         RAILCONFIRM_OPERATOR_DIR: OPERATOR_DIR,
+        RAILCONFIRM_STORAGE_DIR: STORAGE_DIR,
+        RAILCONFIRM_OUTCOME_JOURNAL: 'true',
+        RAILCONFIRM_CONSENT_NOTICE_REVIEWED_BY: 'e2e-test',
+        RAILCONFIRM_PSEUDONYM_SALT: 'e2e-only-salt-never-used-with-real-bookings',
         RAILCONFIRM_CORS_ALLOWED_ORIGINS: CORS_ORIGINS,
       },
     },
@@ -89,6 +96,7 @@ export default defineConfig({
         RAILCONFIRM_ACTIVE_MODEL_VERSION: 'demo_v1',
         RAILCONFIRM_ACTIVE_MODEL_VERSION_CNF_OR_RAC: 'demo_v1_cnf_or_rac',
         RAILCONFIRM_PERSIST_PREDICTIONS: 'true',
+        RAILCONFIRM_OUTCOME_JOURNAL: 'true',
         RAILCONFIRM_STORAGE_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'railconfirm-demo-store-')),
         RAILCONFIRM_CORS_ALLOWED_ORIGINS: CORS_ORIGINS,
       },

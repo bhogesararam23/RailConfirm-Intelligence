@@ -13,7 +13,7 @@ export function Header() {
             Local data only
           </span>
         </Link>
-        <nav aria-label="Primary" className="flex items-center gap-4 text-sm font-medium text-gray-600">
+        <nav aria-label="Primary" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm font-medium text-gray-600">
           <Link href="/" className="rounded hover:text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500">
             Predictor
           </Link>
@@ -22,6 +22,12 @@ export function Header() {
             className="rounded hover:text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             History
+          </Link>
+          <Link
+            href="/journal"
+            className="rounded hover:text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            Tracked
           </Link>
           <Link
             href="/about/methodology"

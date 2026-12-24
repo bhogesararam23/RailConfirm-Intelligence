@@ -87,7 +87,7 @@ function isApiErrorBody(value: unknown): value is ApiErrorBody {
   );
 }
 
-async function requestJson<T>(
+export async function requestJson<T>(
   path: string,
   init: RequestInit,
   timeoutMs: number,
