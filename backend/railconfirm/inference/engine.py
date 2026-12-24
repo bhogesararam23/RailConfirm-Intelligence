@@ -5,13 +5,16 @@ inference, group outcome calculation, and abstention reporting.
 
 In the current build (Phase 0–7, local-first), no artifact is promoted and no
 dataset is approved, so the engine abstains with the specific gate that is closed:
-``no_trained_model``, ``model_artifact_invalid`` or ``no_approved_data``.
+``no_trained_model``, ``model_artifact_invalid`` or ``no_approved_data``. The one
+exception is a server explicitly started in demonstration mode, whose answers are
+computed from generated rows and labelled that way throughout (ADR-0053).
 """
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -33,6 +36,13 @@ from railconfirm.inference.baseline import (
 from railconfirm.inference.calibration import CalibrationSpec, calibrate_outcome
 from railconfirm.inference.group import compute_group_outcomes
 from railconfirm.inference.registry import ModelRegistry
+
+DEMONSTRATION_NOTICE = (
+    "SYNTHETIC DEMONSTRATION: this figure was computed from computer-generated bookings, "
+    "not railway records. It shows how the software works and says nothing about whether "
+    "a real ticket will be confirmed. Do not use it to make a travel decision."
+)
+"""Carried first in ``limitations`` and as its own response field (ADR-0053)."""
 
 
 class InferenceEngine:
@@ -94,13 +104,16 @@ class InferenceEngine:
         # artifact is reported as such instead of masquerading as "no model yet".
         estimator, resolution = self.registry.estimator(target, self.baseline)
         artifact = resolution.artifact
-        is_model_served = resolution.is_ready
+        is_demonstration = resolution.is_demonstration
+        is_model_served = resolution.is_ready or is_demonstration
         calibration: CalibrationSpec | None = None
 
         if is_model_served and artifact is not None:
             model_version = artifact.metadata.version
             feature_schema_version = artifact.metadata.feature_schema_version
             limitations = list(artifact.metadata.limitations)
+            if is_demonstration:
+                limitations.insert(0, DEMONSTRATION_NOTICE)
             calibration = artifact.metadata.calibration
             if calibration is None:
                 limitations.append(
@@ -162,6 +175,9 @@ class InferenceEngine:
                 )
                 if calibration is not None:
                     outcome = calibrate_outcome(calibration, outcome)
+                if is_demonstration and outcome.basis is not None:
+                    # The basis travels without the report around it, so it says so too.
+                    outcome = replace(outcome, basis=f"synthetic=true {outcome.basis}")
                 if outcome.abstention_reason is AbstentionReason.UNSUPPORTED_STATUS:
                     warnings.append(
                         f"Passenger {p_id[:8]}: status '{curr_obs.raw_status}' "
@@ -212,4 +228,5 @@ class InferenceEngine:
             evidence_coverage=evidence_coverage,
             limitations=limitations,
             warnings=warnings,
+            is_demonstration=is_demonstration,
         )

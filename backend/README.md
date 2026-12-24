@@ -36,7 +36,18 @@ uvicorn railconfirm.api.app:create_app --factory --host 127.0.0.1 --port 8000 --
 
 The API will be available at `http://127.0.0.1:8000`. Interactive docs at `http://127.0.0.1:8000/docs`.
 
-**Note:** The server currently returns `NO_TRAINED_MODEL` abstentions for all prediction requests. This is correct behavior — no fabricated probabilities are returned.
+**Note:** Started this way, the server abstains with `no_trained_model` on every prediction request, because no real artifact is approved.
+
+To run both halves of the product together, use `python scripts/run_local.py` from the repository root.
+
+## Synthetic demonstration (ADR-0053)
+
+```bash
+python -m railconfirm.demo build             # writes ../data/demo, about 15 seconds
+python -m railconfirm.demo build --if-stale  # does nothing when the code and seed are unchanged
+```
+
+`railconfirm/demo/` invents bookings (`world.py`) and runs them through the ordinary validator, manifest, gate, comparison, fitting and calibration code (`build.py`). It writes the dataset, its manifest, two artifacts, their reports and a model card. `python scripts/run_local.py --demo` builds it and starts a server that uses it. The scores in its reports describe invented data and must not be quoted as accuracy.
 
 ## Running tests
 
@@ -245,6 +256,10 @@ All configuration uses environment variables with the `RAILCONFIRM_` prefix. Cop
 | `RAILCONFIRM_DATA_DIR` | `data/processed` | Git-ignored directory for approved local datasets |
 | `RAILCONFIRM_MODELS_DIR` | `models` | Directory holding `models/<version>.json` artifacts |
 | `RAILCONFIRM_ACTIVE_MODEL_VERSION` | `no_model_v0` | The one promoted artifact version; `no_model_v0` serves nothing |
+| `RAILCONFIRM_ACTIVE_MODEL_VERSION_CNF_OR_RAC` | unset | Artifact for the CNF-or-RAC target; unset falls back to the version above |
+| `RAILCONFIRM_DEMO_MODE` | `false` | Serve labelled synthetic demonstration artifacts, and nothing else (ADR-0053) |
+| `RAILCONFIRM_OPERATOR_ENABLED` | `false` | Local operator workbench, loopback only (ADR-0050) |
+| `RAILCONFIRM_OPERATOR_DIR` | `data/operator` | Git-ignored operator workspace |
 | `RAILCONFIRM_MIN_SAMPLE_THRESHOLD` | `30` | Smallest cohort the baseline will report an estimate for |
 | `RAILCONFIRM_MAX_ARTIFACT_BYTES` | `4194304` | Largest artifact the registry will read |
 | `RAILCONFIRM_DATA_VERSION` | `none` | Dataset version reported by `/v1/health` |
@@ -258,7 +273,7 @@ Relative paths are resolved against the repository root, not the current working
 
 ## Model artifacts
 
-The registry serves exactly one artifact: `models/<RAILCONFIRM_ACTIVE_MODEL_VERSION>.json`. Loading is restricted to JSON — no pickle, no object reconstruction — and the artifact must declare a format identifier, its target, its feature-schema and status-mapping versions, the outcome class order, the dataset id and SHA-256, an explicit approval status and a promotion value of `approved_for_local_use`. It must also declare which status rule its cohorts are keyed by (`cohort_semantics`, `asof_status_v1`) and which features the estimator actually reads (`features_used`); an artifact that declares either differently is refused at load rather than served under a mistaken assumption. A `calibrated: true` artifact must carry the calibration block that justifies the claim, and a block without the claim is refused too — half a fitted layer is not a layer (ADR-0017).
+The registry serves `models/<RAILCONFIRM_ACTIVE_MODEL_VERSION>.json`, plus an optional second artifact for the CNF-or-RAC target. Loading is restricted to JSON — no pickle, no object reconstruction — and the artifact must declare a format identifier, its target, its feature-schema and status-mapping versions, the outcome class order, the dataset id and SHA-256, an explicit approval status and a promotion value of `approved_for_local_use`. It must also declare which status rule its cohorts are keyed by (`cohort_semantics`, `asof_status_v1`) and which features the estimator actually reads (`features_used`); an artifact that declares either differently is refused at load rather than served under a mistaken assumption. A `calibrated: true` artifact must carry the calibration block that justifies the claim, and a block without the claim is refused too — half a fitted layer is not a layer (ADR-0017).
 
 A file appearing in `models/` does not activate it. Resolution reports which gate is closed:
 
@@ -270,6 +285,7 @@ A file appearing in `models/` does not activate it. Resolution reports which gat
 | `not_promoted` | Metadata does not declare approval for use | `no_trained_model` |
 | `data_not_approved` | Fitted from unapproved or synthetic data | `no_approved_data` |
 | `ready` | Serves estimates for the requested target | — |
+| `demonstration` | Demonstration mode only: serves labelled synthetic figures (ADR-0053) | — |
 
 ### Two estimators, two artifact shapes (ADR-0020)
 
@@ -428,8 +444,8 @@ Eligibility thresholds were NOT met; fitted only because this is a labelled synt
 - `--generated-on` is required for a report: output stamped by the clock cannot be
   reproduced byte-for-byte.
 - `--allow-synthetic-for-testing` exists so the pipeline can be exercised. It marks the
-  artifact synthetic, which the registry refuses to serve, so a fixture can never become
-  a user-visible probability. It is the only route below the intake thresholds and it
+  artifact synthetic, which the registry refuses to serve outside demonstration mode, so a
+  fixture can never pass for a real estimate. It is the only route below the intake thresholds and it
   works only when rows declare `is_synthetic` — passing the flag for a real file changes
   nothing — and the artifact carries a limitation recording the relaxation.
 - Rolling-origin evaluation (`origins`) plans whole-date cutoffs, refits the cohort table

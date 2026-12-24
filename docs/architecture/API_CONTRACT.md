@@ -90,6 +90,8 @@ Response (`200`, shown in the current abstaining state):
   "created_at": "2026-10-23T04:10:22.119289Z",
   "model_version": "no_model_v0",
   "registry_status": "no_active_version",
+  "is_demonstration": false,
+  "demonstration_notice": null,
   "feature_schema_version": "3.0.0",
   "evidence_coverage": "insufficient",
   "is_supported": false,
@@ -140,7 +142,8 @@ Reading the response:
 - When the active artifact declares the position estimator (ADR-0020), `basis` also names the queue-position band that answered — `band=8-15 n=41 position-aware cell used` — or records why the cohort answered instead: `band=8-15 n=1 below the 2-row band floor, cohort rate used`, or `as-of queue position unavailable; cohort rate used`. A request never receives a band label it cannot interpret, and a reader can tell a position answer from a cohort answer without seeing the artifact.
 - `limitations` carries the calibration statement in full: method, fitted partition, row count, period, slope and intercept, and that the split between the classes inside the event keeps the model's own proportions. Uncalibrated artifacts keep the existing "Probabilities are not calibrated" limitation instead; the two are mutually exclusive.
 - `group_outcome.method` is `single_passenger`, `independence_baseline`, or `insufficient_data`. The independence baseline assumes passenger outcomes are statistically independent, which is not true of passengers sharing a booking; the assumption is carried in `assumptions` and must stay visible in any UI that renders the numbers.
-- `registry_status` reports the model registry resolution: `no_active_version`, `artifact_missing`, `artifact_invalid`, `not_promoted`, `data_not_approved`, `ready`.
+- `registry_status` reports the model registry resolution: `no_active_version`, `artifact_missing`, `artifact_invalid`, `not_promoted`, `data_not_approved`, `ready`, `demonstration`.
+- `is_demonstration` is `true` only when the server runs in demonstration mode and a synthetic artifact answered (ADR-0053). `demonstration_notice` then carries the text a client must show beside the numbers, the same text is the first entry in `limitations`, `model_version` begins `demo_`, and each `basis` begins `synthetic=true`. A client must never render these figures without the notice. Both fields default to `false` and `null`, so a report stored earlier still reopens.
 - `stored` is `true` only when a copy was actually written. When `persist` was sent and nothing was kept, `limitations` carries the reason — history disabled, or a storage refusal — and the estimate is still delivered. A save failure never becomes a failed prediction, and a refused save never becomes a silent one.
 - `report_url` is the server path for the stored report (`/v1/predictions/<id>`). A browser links to `/prediction/<id>`, which is the frontend's own route.
 
@@ -217,6 +220,7 @@ backend has answered, because a delete that did not happen must not look like on
   "data_version": "none",
   "app_version": "0.1.0",
   "model_available": false,
+  "demonstration_mode": false,
   "registry_status": "no_active_version",
   "limits": {
     "max_passengers_per_request": 6,
@@ -228,7 +232,7 @@ backend has answered, because a delete that did not happen must not look like on
 }
 ```
 
-`model_available` is true only when a promoted artifact passed validation for the default target. `min_sample_threshold` is the threshold of the estimator that would actually serve the next prediction, which is the promoted artifact's own value when one is ready.
+`model_available` is true only when a promoted artifact passed validation for the default target. It stays `false` on a demonstration server, where `demonstration_mode` is `true` and `registry_status` is `demonstration`. `min_sample_threshold` is the threshold of the estimator that would actually serve the next prediction, which is the promoted artifact's own value when one is ready.
 
 `prediction_history` is `{}` when this server keeps no reports — the default. When history is enabled it carries `enabled`, `retention_days` and `stored_reports`, because an interface that offers to save a report has to know whether saving is possible here before it offers.
 
@@ -302,6 +306,7 @@ Version changes that alter probability semantics, outcome classes, data retentio
 
 Recent contract changes:
 
+- `is_demonstration` and `demonstration_notice` added to prediction responses, `demonstration_mode` to `/v1/health`, and `demonstration` to the `registry_status` values. An ordinary server's answers are otherwise unchanged. ADR-0053.
 - `target`, `registry_status` and per-passenger `basis` added; `prediction_at` and `current_status_observed_at` now require a UTC offset; `passengers` capped at 6; `evidence_coverage` can be `partial`; errors moved to the single envelope above. ADR-0009.
 - `persist` on the request and `stored` / `report_url` / `retention_expires_at` on the response added, with `GET /v1/predictions/{prediction_id}` and `prediction_history` in `/v1/health`; nothing is stored unless the server enables history *and* the request asks. ADR-0012.
 - A served probability can now be the output of a calibration layer: when the active artifact declares one, `p_*` values are the corrected ones, `basis` records `calibrated=platt_logistic_v1`, and `limitations` names the fitted partition, rows, period and both parameters. ADR-0017.

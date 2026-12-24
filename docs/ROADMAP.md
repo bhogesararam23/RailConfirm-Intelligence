@@ -1,6 +1,6 @@
 # Roadmap
 
-Last reviewed: 2026-11-08 (after ADR-0050 and ADR-0051, including rehearsal hardening, the local operator service layer, loopback-gated API endpoints, the Operator Workbench UI, E2E verification, and operator security/privacy/data-integrity hardening)
+Last reviewed: 2026-12-24 (after ADR-0053; earlier review 2026-11-08 after ADR-0050 and ADR-0051, including rehearsal hardening, the local operator service layer, loopback-gated API endpoints, the Operator Workbench UI, E2E verification, and operator security/privacy/data-integrity hardening)
 
 This roadmap defines the order of work for RailConfirm Intelligence. It is intentionally phase-based rather than calendar-based: data availability and verified outcomes determine when research phases can exit.
 
@@ -200,6 +200,8 @@ Phases can overlap only when their dependencies are satisfied. Do not advance to
 - Unsupported group outcomes abstain transparently.
 
 ## Phase 7 — Hardening and reproducible local release
+
+Status, 2026-12-24: the local release runs with one command, with an optional demonstration on generated data (ADR-0053). Setup, CI, fixtures, runbook and a model card for the demonstration exist. Still open: no approved dataset or real model is included, because none exists (Phases 2 to 4), and runtime Python dependencies are constrained but not locked (ADR-0010).
 
 ### Work
 - Add unit, contract, integration and frontend tests.

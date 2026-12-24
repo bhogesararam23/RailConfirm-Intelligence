@@ -3,8 +3,8 @@
 Status: this describes what the repository runs, not what it intends to run. Where a
 layer below is still a plan, it says so.
 
-Current totals on a developer machine: **1,352 backend tests** at 92.66% total coverage
-(--cov-fail-under=90), **149 frontend tests**, **10 Playwright real-browser E2E user journey tests**,
+Current totals on a developer machine: **1,400 backend tests** at 92.84% total coverage
+(--cov-fail-under=90), **158 frontend tests**, **15 Playwright real-browser E2E user journey tests**,
 running backend, and one **full-stack smoke script** that starts both processes. Every
 suite below that exercises the model pipeline uses clearly-labelled synthetic fixtures;
 none of them measures railway accuracy, because there is no approved real dataset.
@@ -55,11 +55,14 @@ under `next start` on loopback ports, then checks over real sockets:
 - the CORS preflight allows the frontend origin;
 - the built client bundle names the backend that is running (a build pointed elsewhere
   fails here rather than passing two separate checks);
-- `npm run test:live` — the client's own `api.ts` — runs against that server.
+- `npm run test:live` — the client's own `api.ts` — runs against that server;
+- a second server in demonstration mode answers both targets, with every label present
+  (ADR-0053).
 
 What it does not cover: JavaScript-only interactions and browser rendering are covered
 by the separate Playwright browser E2E test suite (ADR-0041), which tests form submission,
-dynamic passenger row additions, keyboard navigation, and historical report retrieval.
+dynamic passenger row additions, keyboard navigation, historical report retrieval and the
+labelling of the synthetic demonstration.
 
 ### Unit tests
 Cover pure logic and edge cases:

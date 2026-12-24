@@ -3089,3 +3089,64 @@ A post-ADR-0051 reliability audit of the prospective data lifecycle checked each
 - The `/v1/operator/*` boundary remains a loopback, disabled-by-default exposure boundary — not authentication. A shared-machine or networked deployment would need real access control before the workbench is enabled.
 - The personal-data scanner remains a heuristic safeguard; it cannot guarantee zero personal data. The withdrawal and consent invariants are enforced, but no legal or railway authorization exists.
 - No real participant data has been collected or approved; the rehearsal and workbench remain synthetic and unauthorized for a real pilot. Removing the second withdrawal route changes the CLI and API surface, so any client that used `review --action withdraw` must move to the dedicated withdrawal route.
+
+## 2026-12-24 — One-command local run and labelled synthetic demonstration (ADR-0053)
+
+### Scope
+Roadmap Phase 7, reproducible local release. The aim was that a person with Python and Node can start the product with one command and see the whole path work, without weakening the rule that no real prediction exists yet.
+
+### Added
+- `scripts/run_local.py`: installs, starts and stops both halves on loopback; `--demo` prepares and serves the demonstration.
+- `backend/railconfirm/demo/`: the booking generator, the build and its command line.
+- Demonstration mode in the registry, engine, API schemas and pages, and one active version per target.
+- A demonstration phase in `scripts/smoke_full_stack.py`, five Playwright tests and 39 backend tests (37 for the demonstration, 2 regressions below).
+
+### Defects found and fixed
+- `compute_group_outcomes` raised `ProbabilityError` when a rounded tail sum came to 1.000001, which the API returned as a server error for likely groups. Regression test in `backend/tests/inference/test_group.py`; it fails without the fix.
+- `fit_and_measure` always built the cohort-table estimator, so position artifacts were calibrated against the wrong model. Regression test in `backend/tests/training/test_calibration.py`; it fails without the fix.
+- The first passenger row's id came from a module counter, so the server and browser disagreed. Found by opening the running app and reading the browser console. Regression test in `frontend/src/lib/__tests__/passengerRowIdentity.test.tsx`; it fails without the fix.
+- The Tatkal preset could only abstain, because `CKWL` is unmapped. Changed to `TQWL`.
+- Dataset timestamp parsing is now cached, which shortens validation of large files.
+
+### Decisions
+- ADR-0053. It reverses ADR-0011's rejection of a labelled demo mode and explains why.
+
+### Checks run
+- Backend suite in three parallel parts with coverage combined: 1,393 passed (420, 341 and 632), 92.83% coverage against the 90% floor.
+- `mypy`: no issues in 56 files. `ruff check` on the package, tests and scripts: passed.
+- Frontend: type check and lint clean, 158 unit tests passed, production build succeeded.
+- `npm run test:e2e -- --trace off`: 15 passed. The machine's own Chromium was used through `PLAYWRIGHT_CHROMIUM_PATH`, because Playwright's pinned build was not installed.
+- `python scripts/smoke_full_stack.py`: 12 checks passed.
+- `python scripts/run_local.py --demo`: started, answered a three-passenger booking in a browser and stopped cleanly. Without `--demo`: started and abstained with `no_active_version`.
+- `python scripts/check_repository_hygiene.py`: passed.
+- Demonstration build: 12,152 generated rows. Event Brier 0.082521 against a base rate of 0.249808 (CNF), and 0.078501 against 0.248923 (CNF or RAC). These describe the generator's own rules and are not railway accuracy.
+
+### Open items
+- No approved dataset exists, so no real prediction can be made. This remains the main blocker.
+- `npm audit --omit=dev` reports two vulnerable packages, one critical and one high. The offered fix is Next.js 16, which needs its own change.
+- The launcher was run on Linux only. Its Windows paths have not been exercised.
+
+## 2026-12-24 — Review of the ADR-0053 change, and Next.js 16
+
+### Scope
+A review of the pull request for the entry above, before merging it.
+
+### Defects found and fixed
+- The CI full-stack job failed: it passes a relative log directory, and the demonstration build and the server resolved it against different folders. `scripts/smoke_full_stack.py` now makes it absolute.
+- `scripts/run_local.py` left both servers running when the terminal was closed, and could leave one running after a second Ctrl-C. It now handles a hangup and ignores further signals while stopping.
+- The launcher described the mode from its own flag. It now prints what `/v1/health` reports, so settings in `.env` cannot make it wrong.
+- `RAILCONFIRM_ACTIVE_MODEL_VERSION_CNF_OR_RAC=` with no value caused a server error on every CNF-or-RAC request. Blank now means unset.
+
+### Changed
+- Next.js 16.5.3, React 19 and ESLint 9. This closes the two open items on vulnerable production packages above. `next lint` no longer exists, so linting runs `eslint .` with `frontend/eslint.config.mjs`. The dev server now accepts both `localhost` and `127.0.0.1`; without that, Next.js 16 blocks its own scripts and the page never becomes interactive. Playwright caught this; the unit tests did not.
+- The `react-hooks/set-state-in-effect` rule is off, with the reason recorded beside it.
+- `frontend/next-env.d.ts` is generated and is no longer tracked.
+
+### Checks run
+- Backend: 1,400 passed, 92.84% coverage. `mypy` and `ruff` clean.
+- Frontend: type check and lint clean, 158 unit tests, production build, 15 Playwright tests.
+- Full-stack smoke with `RAILCONFIRM_SMOKE_LOG_DIR=smoke-logs`, as CI runs it: 12 checks passed.
+- Launcher in demonstration mode: answered a booking in a browser, then stopped both servers on a hangup.
+
+### Open items
+- Eight advisories remain in Vitest and jsdom, which are test tools. Their fixes need Node.js 22.

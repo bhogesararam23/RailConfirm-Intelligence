@@ -109,8 +109,9 @@ jobs:
     # build pointed at the wrong origin. Here both processes start for real and the
     # client's own request-building code is what the server answers.
     #
-    # No browser runs, so page interaction is still unverified. No model is promoted,
-    # so every prediction here must abstain — the smoke asserts that it does.
+    # No browser runs here; page interaction is the browser-e2e job's business. The
+    # first server has no model, so every prediction must abstain. A second server runs
+    # the synthetic demonstration, and every answer it gives must say so (ADR-0053).
     steps:
       - uses: actions/checkout@v4
 
@@ -202,7 +203,6 @@ jobs:
           source ../backend/.venv/bin/activate
           npm run test:e2e
         env:
-          RAILCONFIRM_HISTORY_ENABLED: "true"
           RAILCONFIRM_PERSIST_PREDICTIONS: "true"
           RAILCONFIRM_CORS_ALLOWED_ORIGINS: '["http://localhost:3000","http://127.0.0.1:3000","http://localhost:3010","http://127.0.0.1:3010"]'
 

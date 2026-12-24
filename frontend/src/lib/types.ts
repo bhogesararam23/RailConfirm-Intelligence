@@ -25,7 +25,9 @@ export type RegistryStatus =
   | 'artifact_invalid'
   | 'not_promoted'
   | 'data_not_approved'
-  | 'ready';
+  | 'ready'
+  /** A synthetic demonstration artifact answered. Never a validated model (ADR-0053). */
+  | 'demonstration';
 
 /** Evidence coverage: all passengers supported, some, or none. */
 export type EvidenceCoverage = 'sufficient' | 'partial' | 'insufficient';
@@ -113,6 +115,12 @@ export interface PredictionResponse {
   created_at: string;
   model_version: string;
   registry_status: RegistryStatus;
+  /**
+   * True when every number here was computed from generated rows. Optional because a
+   * report stored before the field existed does not carry it.
+   */
+  is_demonstration?: boolean;
+  demonstration_notice?: string | null;
   feature_schema_version: string;
   evidence_coverage: EvidenceCoverage;
   /** True when at least one passenger has an estimate. See evidence_coverage for the rest. */
@@ -163,6 +171,8 @@ export interface HealthResponse {
   app_version: string;
   model_available: boolean;
   registry_status: RegistryStatus;
+  /** True when the server was started in demonstration mode (ADR-0053). */
+  demonstration_mode?: boolean;
   limits: Record<string, number | string>;
   /**
    * Empty when this server keeps no history at all — the default. When present it

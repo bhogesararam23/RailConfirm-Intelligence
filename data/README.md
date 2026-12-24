@@ -13,6 +13,7 @@ Only what exists is listed. Directories are created when first needed, not pre-m
 - `manifests/` — tracked here: metadata and checksums that are safe to publish.
 - `data/processed/` — approved local research datasets. Does not exist yet; Git-ignored.
 - `data/raw/`, `data/interim/`, `data/private/` — local-only staging for a candidate under review. Git-ignored, created on demand, never committed.
+- `demo/` — Git-ignored output of `python -m railconfirm.demo build`: invented bookings, their manifest and two demonstration artifacts (ADR-0053). Not railway data. Safe to delete.
 - `models/` — Git-ignored location for model artifacts. Nothing is there yet.
 
 `data/sample/` was listed previously and does not exist; the clearly-labelled synthetic fixtures live in `backend/tests/fixtures/`.

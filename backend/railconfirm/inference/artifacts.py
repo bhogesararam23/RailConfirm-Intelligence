@@ -77,6 +77,17 @@ def format_for_estimator(estimator: str) -> str | None:
 PROMOTION_APPROVED = "approved_for_local_use"
 """Metadata value required before an artifact may be promoted by configuration."""
 
+PROMOTION_DEMONSTRATION = "synthetic_demonstration"
+"""Promotion state of an artifact fitted on generated rows (ADR-0053).
+
+Servable only by a server running in demonstration mode, and never as ``ready``."""
+
+DEMONSTRATION_VERSION_PREFIX = "demo_"
+"""Required on a demonstration artifact's version.
+
+The version is the one label that survives where nothing else does — the history list,
+an exported file, a log line — so it has to say what the artifact is by itself."""
+
 _COHORT_SEPARATOR = "|"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 
@@ -23,7 +23,9 @@ from railconfirm.config import settings
 from railconfirm.domain.exceptions import ModelArtifactError
 from railconfirm.domain.prediction import AbstentionReason, PredictionTarget
 from railconfirm.inference.artifacts import (
+    DEMONSTRATION_VERSION_PREFIX,
     PROMOTION_APPROVED,
+    PROMOTION_DEMONSTRATION,
     LoadedArtifact,
     load_artifact,
 )
@@ -53,6 +55,7 @@ class ArtifactStatus(str, Enum):
     NOT_PROMOTED = "not_promoted"
     DATA_NOT_APPROVED = "data_not_approved"
     READY = "ready"
+    DEMONSTRATION = "demonstration"
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,26 @@ class ArtifactResolution:
     @property
     def is_ready(self) -> bool:
         return self.status is ArtifactStatus.READY and self.artifact is not None
+
+    @property
+    def is_demonstration(self) -> bool:
+        """True when a synthetic demonstration artifact answers (ADR-0053).
+
+        Deliberately not folded into ``is_ready``: a caller asking whether a validated
+        model exists must keep getting "no" from a demonstration server.
+        """
+        return self.status is ArtifactStatus.DEMONSTRATION and self.artifact is not None
+
+    def estimator(self) -> ProbabilityEstimator | None:
+        """Build the estimator this resolution permits, or None when nothing may serve."""
+        if self.artifact is None:
+            return None
+        if self.is_ready:
+            return self.artifact.estimator()
+        if self.is_demonstration:
+            provenance = replace(self.artifact.metadata.provenance(), demonstration=True)
+            return self.artifact.estimator_for(provenance)
+        return None
 
 
 def _validate_version(version: str) -> str:
@@ -90,10 +113,14 @@ class ModelRegistry:
         models_dir: Path | None = None,
         active_version: str | None = None,
         max_artifact_bytes: int | None = None,
+        demo_mode: bool | None = None,
+        active_version_cnf_or_rac: str | None = None,
     ) -> None:
         self._models_dir = models_dir
         self._active_version = active_version
         self._max_artifact_bytes = max_artifact_bytes
+        self._demo_mode = demo_mode
+        self._active_version_cnf_or_rac = active_version_cnf_or_rac
 
     @property
     def models_dir(self) -> Path:
@@ -107,6 +134,26 @@ class ModelRegistry:
             else settings.active_model_version
         )
         return _validate_version(configured)
+
+    @property
+    def demo_mode(self) -> bool:
+        return self._demo_mode if self._demo_mode is not None else settings.demo_mode
+
+    def active_version_for(self, target: PredictionTarget) -> str:
+        """The configured version for ``target``.
+
+        An artifact is fitted for one target, so the CNF-or-RAC question can name its
+        own. Without one, the main version is tried and its declared target decides.
+        A registry given an explicit ``active_version`` ignores the environment's second
+        name, so an injected registry never half-reads global configuration.
+        """
+        if target is PredictionTarget.FINAL_CHART_CNF_OR_RAC:
+            specific = self._active_version_cnf_or_rac
+            if specific is None and self._active_version is None:
+                specific = settings.active_model_version_cnf_or_rac
+            if specific is not None:
+                return _validate_version(specific)
+        return self.active_version
 
     @property
     def max_artifact_bytes(self) -> int:
@@ -125,7 +172,7 @@ class ModelRegistry:
         A configuration that names an unsafe version is a deployment error, not a
         prediction outcome, so that case still raises.
         """
-        version = self.active_version
+        version = self.active_version_for(target)
 
         if version == NO_MODEL_VERSION:
             return ArtifactResolution(
@@ -165,6 +212,9 @@ class ModelRegistry:
 
         metadata = artifact.metadata
 
+        if self.demo_mode:
+            return self._resolve_demonstration(version, artifact)
+
         if metadata.promotion != PROMOTION_APPROVED:
             return ArtifactResolution(
                 status=ArtifactStatus.NOT_PROMOTED,
@@ -199,6 +249,56 @@ class ModelRegistry:
             artifact=artifact,
         )
 
+    @staticmethod
+    def _resolve_demonstration(version: str, artifact: LoadedArtifact) -> ArtifactResolution:
+        """Serve only an artifact that declares itself a demonstration (ADR-0053).
+
+        Every condition is an identity claim about the file, so a real artifact cannot be
+        answered from a server whose responses all say "synthetic", and an unlabelled
+        synthetic one cannot be answered from any server.
+        """
+        metadata = artifact.metadata
+        problems = []
+        if metadata.promotion != PROMOTION_DEMONSTRATION:
+            problems.append(
+                f"promotion is {metadata.promotion!r}, not {PROMOTION_DEMONSTRATION!r}"
+            )
+        if not metadata.is_synthetic:
+            problems.append("it does not declare is_synthetic")
+        if not version.startswith(DEMONSTRATION_VERSION_PREFIX):
+            problems.append(f"its version does not start with {DEMONSTRATION_VERSION_PREFIX!r}")
+        if problems:
+            return ArtifactResolution(
+                status=ArtifactStatus.NOT_PROMOTED,
+                version=version,
+                detail=(
+                    f"This server runs in demonstration mode and artifact {version} is not a "
+                    f"demonstration artifact: {'; '.join(problems)}."
+                ),
+                abstention_reason=AbstentionReason.NO_TRAINED_MODEL,
+            )
+        if metadata.data_approval_status != _APPROVED_DATA_STATUS:
+            return ArtifactResolution(
+                status=ArtifactStatus.DATA_NOT_APPROVED,
+                version=version,
+                detail=(
+                    f"Demonstration artifact {version} records dataset approval "
+                    f"{metadata.data_approval_status!r}; the generated file never cleared the "
+                    "training gate."
+                ),
+                abstention_reason=AbstentionReason.NO_APPROVED_DATA,
+            )
+        return ArtifactResolution(
+            status=ArtifactStatus.DEMONSTRATION,
+            version=version,
+            detail=(
+                f"Artifact {version} answers target {metadata.target} from generated dataset "
+                f"{metadata.dataset_id}: a software demonstration, not a validated model."
+            ),
+            abstention_reason=None,
+            artifact=artifact,
+        )
+
     def estimator(
         self,
         target: PredictionTarget,
@@ -211,6 +311,5 @@ class ModelRegistry:
         decides whether it can produce numbers.
         """
         resolution = self.resolve(target)
-        if not resolution.is_ready or resolution.artifact is None:
-            return fallback, resolution
-        return resolution.artifact.estimator(), resolution
+        permitted = resolution.estimator()
+        return (fallback if permitted is None else permitted), resolution

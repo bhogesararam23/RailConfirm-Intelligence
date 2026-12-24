@@ -19,6 +19,7 @@ function resolvePython(): string {
 
 const BACKEND_PORT = process.env.BACKEND_PORT || '8010';
 const FRONTEND_PORT = process.env.FRONTEND_PORT || '3010';
+const DEMO_BACKEND_PORT = process.env.DEMO_BACKEND_PORT || '8012';
 const FRONTEND_URL = `http://127.0.0.1:${FRONTEND_PORT}`;
 const BACKEND_URL = `http://127.0.0.1:${BACKEND_PORT}`;
 
@@ -26,6 +27,12 @@ const BACKEND_URL = `http://127.0.0.1:${BACKEND_PORT}`;
 // repeated seed rather than overwriting an existing batch, so a run must never
 // inherit the batches, reviews or exports of a previous run.
 const OPERATOR_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'railconfirm-operator-e2e-'));
+
+const BACKEND_DIR = path.resolve(__dirname, '../backend');
+const CORS_ORIGINS = JSON.stringify([`http://localhost:${FRONTEND_PORT}`, FRONTEND_URL]);
+
+// The demonstration is reused between runs when the code that produces it is unchanged.
+const DEMO_DIR = path.join(os.tmpdir(), 'railconfirm-demo-e2e');
 
 export default defineConfig({
   testDir: './e2e',
@@ -41,6 +48,10 @@ export default defineConfig({
   use: {
     baseURL: FRONTEND_URL,
     trace: 'on-first-retry',
+    // For a machine that already has a Chromium and cannot download Playwright's own.
+    launchOptions: process.env.PLAYWRIGHT_CHROMIUM_PATH
+      ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH }
+      : {},
   },
   projects: [
     {
@@ -52,20 +63,34 @@ export default defineConfig({
     {
       command: `"${resolvePython()}" -m uvicorn railconfirm.api.app:app --host 127.0.0.1 --port ${BACKEND_PORT}`,
       url: `${BACKEND_URL}/v1/health`,
-      cwd: path.resolve(__dirname, '../backend'),
+      cwd: BACKEND_DIR,
       reuseExistingServer: !process.env.CI,
       timeout: 30000,
       env: {
-        RAILCONFIRM_HISTORY_ENABLED: 'true',
         RAILCONFIRM_PERSIST_PREDICTIONS: 'true',
         RAILCONFIRM_OPERATOR_ENABLED: 'true',
         RAILCONFIRM_OPERATOR_DIR: OPERATOR_DIR,
-        RAILCONFIRM_CORS_ALLOWED_ORIGINS: JSON.stringify([
-          'http://localhost:3000',
-          'http://127.0.0.1:3000',
-          'http://localhost:3010',
-          'http://127.0.0.1:3010',
-        ]),
+        RAILCONFIRM_CORS_ALLOWED_ORIGINS: CORS_ORIGINS,
+      },
+    },
+    {
+      // A second backend in demonstration mode (ADR-0053). The page is built against the
+      // first one, so e2e/demonstration.spec.ts forwards its API calls here.
+      command:
+        `"${resolvePython()}" -m railconfirm.demo build --if-stale --out "${DEMO_DIR}" && ` +
+        `"${resolvePython()}" -m uvicorn railconfirm.api.app:app --host 127.0.0.1 --port ${DEMO_BACKEND_PORT}`,
+      url: `http://127.0.0.1:${DEMO_BACKEND_PORT}/v1/health`,
+      cwd: BACKEND_DIR,
+      reuseExistingServer: !process.env.CI,
+      timeout: 120000,
+      env: {
+        RAILCONFIRM_DEMO_MODE: 'true',
+        RAILCONFIRM_MODELS_DIR: path.join(DEMO_DIR, 'models'),
+        RAILCONFIRM_ACTIVE_MODEL_VERSION: 'demo_v1',
+        RAILCONFIRM_ACTIVE_MODEL_VERSION_CNF_OR_RAC: 'demo_v1_cnf_or_rac',
+        RAILCONFIRM_PERSIST_PREDICTIONS: 'true',
+        RAILCONFIRM_STORAGE_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'railconfirm-demo-store-')),
+        RAILCONFIRM_CORS_ALLOWED_ORIGINS: CORS_ORIGINS,
       },
     },
     {

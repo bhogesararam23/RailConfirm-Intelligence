@@ -125,17 +125,23 @@ class FrequencyTableProvenance:
     prediction, because a model artifact carries no such flag and the registry
     rejects synthetic provenance outright.
     """
+    demonstration: bool = False
+    """True only when the registry, in demonstration mode, resolved a demonstration artifact.
+
+    Set by ``ArtifactResolution.estimator`` and never read from the artifact file, so a
+    file cannot grant itself the right to answer (ADR-0053)."""
 
     def approved_for_estimation(self) -> bool:
         """Return True when this table may produce estimates.
 
         A real dataset explicitly approved for use qualifies. Synthetic rows
-        qualify only for an evaluation-only table, which exists solely to verify
-        the pipeline and is never reachable from the serving path.
+        qualify for an evaluation-only table, which exists solely to verify the
+        pipeline and is never reachable from the serving path, or for a table the
+        registry resolved as a labelled demonstration.
         """
         if self.approval_status != _APPROVED_STATUS:
             return False
-        return not self.is_synthetic or self.evaluation_only
+        return not self.is_synthetic or self.evaluation_only or self.demonstration
 
 
 FrequencyTable = Mapping[tuple[str, str, str], Mapping[str, int]]

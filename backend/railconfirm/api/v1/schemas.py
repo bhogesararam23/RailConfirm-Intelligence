@@ -316,8 +316,21 @@ class PredictionResponse(BaseModel):
     registry_status: str = Field(
         description=(
             "Model registry resolution state for this request: no_active_version, "
-            "artifact_missing, artifact_invalid, not_promoted, data_not_approved, ready."
+            "artifact_missing, artifact_invalid, not_promoted, data_not_approved, ready, "
+            "demonstration."
         ),
+    )
+    is_demonstration: bool = Field(
+        default=False,
+        description=(
+            "True when this answer was computed from generated rows by a server running in "
+            "demonstration mode (ADR-0053). It is not an estimate about a real ticket, and "
+            "a client must say so wherever it shows a number from this response."
+        ),
+    )
+    demonstration_notice: str | None = Field(
+        default=None,
+        description="Text to show with a demonstration answer; null otherwise.",
     )
     feature_schema_version: str
     evidence_coverage: str = Field(
@@ -429,7 +442,17 @@ class HealthResponse(BaseModel):
     data_version: str
     app_version: str
     model_available: bool = Field(
-        description="True only when a promoted artifact passed validation for this target."
+        description=(
+            "True only when a promoted artifact passed validation for this target. A "
+            "demonstration server reports false: it has no validated model."
+        )
+    )
+    demonstration_mode: bool = Field(
+        default=False,
+        description=(
+            "True when this server was started in demonstration mode, whether or not a "
+            "demonstration artifact resolved (ADR-0053)."
+        ),
     )
     registry_status: str = Field(
         description="Model registry resolution state, e.g. no_active_version."

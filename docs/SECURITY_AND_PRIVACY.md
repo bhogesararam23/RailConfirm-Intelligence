@@ -86,6 +86,7 @@ The operator workbench (`/v1/operator/*` and `frontend/src/app/operator/`) is a 
 - **Mandatory PII Pre-Scan:** Automated regex scanning (`scan_for_personal_data`) inspects all prospective batch files for PNR patterns, emails, phone numbers, and passenger names before persistence or display.
 - **Cryptographic Pseudonymization:** All submission identifiers and booking groups are pseudonymized via salted HMAC-SHA256 (`anon_*`). Raw ticket identifiers are never retained.
 - **Consent Withdrawal & Stale Lineage:** Under Digital Personal Data Protection (DPDP) principles, participant consent may be withdrawn at any time. A withdrawal immediately excludes the submission from future exports, marks existing exports as stale (`STALE: Withdrawn Records Present`), and enables atomic reconciliation to purge withdrawn rows.
+- **Synthetic Demonstration Boundary (ADR-0053):** the demonstration dataset is generated and contains no person's booking. The launcher binds loopback only and keeps demonstration history under `data/demo/`, apart from `data/storage/`. What a visitor types into the form is still their own journey, and a kept report is still linkable data.
 - **Synthetic Rehearsal Boundary:** Rehearsal outcomes operate strictly on synthetic fixtures. Rehearsal success proves software path integrity only and does **not** authorize a live pilot or real data collection.
 - **Draft Notice Legal Prerequisite:** The participant consent notice (v2026.1) is a draft that requires qualified legal counsel review before any actual participant recruitment can begin.
 

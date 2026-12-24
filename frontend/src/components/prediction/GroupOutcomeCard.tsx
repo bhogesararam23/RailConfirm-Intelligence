@@ -2,12 +2,15 @@
 
 import React from 'react';
 import type { GroupOutcome } from '@/lib/types';
+import { SyntheticBadge } from '@/components/ui/SyntheticBadge';
 import { AbstentionCard } from '@/components/ui/AbstentionCard';
 import { formatProbability } from '@/lib/statusUtils';
 
 interface GroupOutcomeCardProps {
   group: GroupOutcome;
   passengerCount: number;
+  /** Every figure on the card came from generated rows (ADR-0053). */
+  isDemonstration?: boolean;
 }
 
 /**
@@ -18,7 +21,11 @@ interface GroupOutcomeCardProps {
  * booking, queue and quota are not independent, so the number only means something
  * together with that caveat.
  */
-export function GroupOutcomeCard({ group, passengerCount }: GroupOutcomeCardProps) {
+export function GroupOutcomeCard({
+  group,
+  passengerCount,
+  isDemonstration = false,
+}: GroupOutcomeCardProps) {
   const methodLabel =
     group.method === 'independence_baseline'
       ? 'Independence baseline (approximation)'
@@ -42,9 +49,12 @@ export function GroupOutcomeCard({ group, passengerCount }: GroupOutcomeCardProp
             Joint probabilities for the booking as a whole.
           </p>
         </div>
-        <span className="rounded bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-800">
-          Method: {methodLabel}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {isDemonstration && group.is_supported && <SyntheticBadge />}
+          <span className="rounded bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-800">
+            Method: {methodLabel}
+          </span>
+        </div>
       </div>
 
       {group.is_supported ? (

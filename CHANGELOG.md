@@ -8,6 +8,10 @@ The format is inspired by Keep a Changelog; dates use ISO 8601.
 
 ### Added
 
+- **One-command local run** (`scripts/run_local.py`, ADR-0053). Installs both halves, starts them on loopback with matching settings and stops both on Ctrl-C. Options: `--demo`, `--api-only`, `--backend-port`, `--frontend-port`.
+- **Labelled synthetic demonstration** (`backend/railconfirm/demo/`, ADR-0053). `python -m railconfirm.demo build` generates bookings and takes them through the ordinary validation, gate, comparison, fitting and calibration code. A server started with `RAILCONFIRM_DEMO_MODE=true` answers from the result. Off by default, never reported as `ready` or `model_available`, and never mixed with real artifacts. The responses carry `is_demonstration` and `demonstration_notice`; the pages show a banner, a notice and a badge beside each figure.
+- `RAILCONFIRM_ACTIVE_MODEL_VERSION_CNF_OR_RAC`, so one server can answer both targets.
+- Playwright journeys for the demonstration, a demonstration phase in the full-stack smoke, and `PLAYWRIGHT_CHROMIUM_PATH` for machines with their own Chromium.
 - **Withdrawal Terminality and One Audited Route per Lifecycle Transition** (`backend/railconfirm/data/prospective.py`, `backend/railconfirm/data/__main__.py`, `backend/railconfirm/api/dependencies.py`, `backend/railconfirm/api/v1/operator.py`, `backend/railconfirm/api/v1/schemas.py`, `frontend/src/components/operator/SubmissionReviewView.tsx`, `docs/adr/ADR-0052-withdrawal-terminality-and-one-audited-lifecycle-transition.md`, ADR-0052).
   - **Withdrawal is terminal.** A `review_batch()` action no longer overwrites `ReviewStatus.WITHDRAWN`. Every review action (`approved`, `rejected`, `quarantined`, `pending_review`) is refused with a `SecurityError` for a submission whose consent was withdrawn, so the audit report's `review_status_counts`, `withdrawn_submissions` and the operator `withdrawn_count` can no longer disagree. A repeated withdrawal remains idempotent and appends its own audit record.
   - **One audited route per transition.** `review_batch()` refuses `ReviewStatus.WITHDRAWN`, the CLI `prospective review --action` choices are reduced to `approve`/`reject`/`quarantine`, and the review request schema no longer advertises a withdrawal action. `withdraw_submission()` (and `prospective withdraw`) remains the single path that writes the consent metadata and the `WithdrawalAuditRecord`.
@@ -104,6 +108,17 @@ The format is inspired by Keep a Changelog; dates use ISO 8601.
 Milestone A (audit and harden the implemented foundation) and the frontend rebuild. Every behaviour described as broken below was reproduced against the running code before it was changed.
 
 ### Fixed
+
+- A likely group could fail with a server error. Rounded tail sums reached 1.000001, which the response refuses as a probability. The sum is now capped at 1.
+- `fit --calibrate` measured position-estimator artifacts against the plain cohort table, so the correction was fitted to a different model from the one served.
+- The first passenger row had a different id on the server and in the browser, which broke React hydration and the label association until it recovered.
+- The Tatkal preset used `CKWL`, an unmapped code that could only abstain. It now uses `TQWL`, and a separate preset shows the unmapped case.
+- An empty `RAILCONFIRM_ACTIVE_MODEL_VERSION_CNF_OR_RAC=` line now means unset instead of failing every CNF-or-RAC request.
+- Playwright and CI set `RAILCONFIRM_HISTORY_ENABLED`, a setting that never existed. Removed.
+
+### Security
+
+- Next.js 14.2.0 to 16.5.3, with React 19 and ESLint 9. `npm audit --omit=dev` now reports no vulnerabilities. Eight remain in the test tools (Vitest and jsdom), which are not part of the application; their fixes need Node.js 22, and the project supports Node.js 20.
 
 - **Deleting an expired report confirmed that this machine had held it** (`backend/railconfirm/api/v1/predictions.py`, `backend/railconfirm/storage/predictions.py`). Retention passed and `purge_expired()` is not scheduled, so the row was still present. `GET` and the list treated the id as absent (404 and omission), but `DELETE` removed the row and answered 204, because the route turned `PredictionStore.delete()`'s rowcount into confirmation. ADR-0015 decision 3 and `docs/architecture/API_CONTRACT.md` both promise 404 for expired, so the route confirmed exactly the fact the read routes refuse to confirm. The route now calls `delete_live(id, now=…)`, a single conditional SQL delete gated on `expires_at > now`: a live report answers 204, and an expired one answers the same 404 body as an unknown id. The expired row is still cleared without confirmation, preserving ADR-0015's intent that an explicit request not wait for a purge that never runs. Deletion does not hydrate the payload: a corrupt row inside retention is removed like any other kept row, while `GET` continues to answer with the `storage_unavailable` envelope. Four tests: the route-level expired delete returns 404 with details byte-identical to an unknown id's and leaves the table empty; `delete_live` removes a live row; `delete_live` refuses an expired row without removing it and leaves it for housekeeping; and a naive clock is refused. See ADR-0040.
 

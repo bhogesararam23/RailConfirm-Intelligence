@@ -34,7 +34,8 @@ async def health_check(
 ) -> HealthResponse:
     """Return API health plus the registry state an operator needs to triage."""
     resolution = engine.registry.resolve(PredictionTarget.FINAL_CHART_CNF)
-    served = resolution.is_ready and resolution.artifact is not None
+    validated = resolution.is_ready
+    served = (validated or resolution.is_demonstration) and resolution.artifact is not None
     # Report the threshold that actually governs the next prediction: a promoted
     # artifact carries its own, and the fallback baseline's would be misleading.
     active_threshold = (
@@ -54,7 +55,8 @@ async def health_check(
         model_version=resolution.version if served else "no_model_v0",
         data_version=settings.data_version,
         app_version=settings.app_version,
-        model_available=served,
+        model_available=validated,
+        demonstration_mode=engine.registry.demo_mode,
         registry_status=resolution.status.value,
         limits={
             "max_passengers_per_request": MAX_PASSENGERS_PER_REQUEST,

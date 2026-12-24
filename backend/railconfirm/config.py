@@ -100,6 +100,16 @@ class Settings(BaseSettings):
     # Active model version identifier. "no_model_v0" means no artifact is promoted.
     active_model_version: str = "no_model_v0"
 
+    # An artifact answers one target only, so the second target needs its own name.
+    # Unset means "use active_model_version", whose declared target then decides.
+    active_model_version_cnf_or_rac: str | None = None
+
+    # ── Demonstration mode (ADR-0053) ──────────────────────────────────────────
+    # Lets the registry serve an artifact fitted on generated rows, labelled as a
+    # demonstration everywhere it appears. While it is on, real artifacts are refused:
+    # one server never mixes demonstration figures with estimates.
+    demo_mode: bool = False
+
     # ── Data ───────────────────────────────────────────────────────────────────
     # Version tag for the currently loaded dataset.
     data_version: str = "none"
@@ -108,6 +118,14 @@ class Settings(BaseSettings):
     @classmethod
     def _anchor_directories(cls, value: Path) -> Path:
         return anchor_path(value)
+
+    @field_validator("active_model_version_cnf_or_rac", mode="before")
+    @classmethod
+    def _blank_means_unset(cls, value: object) -> object:
+        """``NAME=`` in an env file arrives as an empty string, not as unset."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator("prediction_retention_days", mode="after")
     @classmethod

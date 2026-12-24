@@ -17,12 +17,23 @@ export interface PassengerRowState extends PassengerInput {
 
 export const MAXROWS = MAX_PASSENGERS;
 
+/**
+ * The first row's identity is fixed because it is rendered on the server too. A
+ * counter value differs there (the server's module outlives each request), and React
+ * then reports that the label and input ids it received do not match its own.
+ */
+const FIRST_ROW_ID = 'passenger-row-first';
+
 let rowCounter = 0;
 
-function newRow(): PassengerRowState {
+function nextRowId(): string {
   rowCounter += 1;
+  return `passenger-row-${rowCounter}`;
+}
+
+function newRow(rowId: string = nextRowId()): PassengerRowState {
   return {
-    rowId: `passenger-row-${rowCounter}`,
+    rowId,
     original_status: '',
     current_status: '',
     current_status_observed_at: null,
@@ -54,7 +65,7 @@ export interface UsePassengerListReturn {
 
 /** Passenger rows for the form, capped at the server's documented limit. */
 export function usePassengerList(): UsePassengerListReturn {
-  const [rows, setRows] = useState<PassengerRowState[]>(() => [newRow()]);
+  const [rows, setRows] = useState<PassengerRowState[]>(() => [newRow(FIRST_ROW_ID)]);
 
   const addRow = useCallback(() => {
     setRows((prev) => (prev.length >= MAX_PASSENGERS ? prev : [...prev, newRow()]));
@@ -66,9 +77,8 @@ export function usePassengerList(): UsePassengerListReturn {
       const targetIndex = prev.findIndex((r) => r.rowId === rowId);
       if (targetIndex === -1) return prev;
       const target = prev[targetIndex];
-      rowCounter += 1;
       const cloned: PassengerRowState = {
-        rowId: `passenger-row-${rowCounter}`,
+        rowId: nextRowId(),
         original_status: incrementStatusString(target.original_status),
         current_status: incrementStatusString(target.current_status),
         current_status_observed_at: target.current_status_observed_at,
@@ -98,16 +108,13 @@ export function usePassengerList(): UsePassengerListReturn {
 
   const setAllRows = useCallback((newRows: PassengerInput[]) => {
     setRows(
-      newRows.slice(0, MAX_PASSENGERS).map((input) => {
-        rowCounter += 1;
-        return {
-          rowId: `passenger-row-${rowCounter}`,
-          original_status: input.original_status,
-          current_status: input.current_status,
-          current_status_observed_at: input.current_status_observed_at ?? null,
-          timeUnknown: input.current_status_observed_at === null,
-        };
-      }),
+      newRows.slice(0, MAX_PASSENGERS).map((input) => ({
+        rowId: nextRowId(),
+        original_status: input.original_status,
+        current_status: input.current_status,
+        current_status_observed_at: input.current_status_observed_at ?? null,
+        timeUnknown: input.current_status_observed_at === null,
+      })),
     );
   }, []);
 

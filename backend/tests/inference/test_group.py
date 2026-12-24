@@ -1,5 +1,7 @@
 """Unit tests for group outcome calculation in RailConfirm Intelligence."""
 
+import random
+
 import pytest
 
 from railconfirm.domain.prediction import (
@@ -200,3 +202,30 @@ def test_queue_dependent_abstains_on_abstained_passenger():
     assert group is not None
     assert group.p_all_cnf is None
     assert group.abstention_reason == AbstentionReason.UNSUPPORTED_STATUS
+
+
+def test_rounded_tails_of_a_likely_group_never_exceed_one():
+    """Six-decimal PMF entries can each round up, so their sum may pass 1 by a step.
+
+    A likely group used to raise ``P(K >= k)[1] must be ... in [0, 1], got 1.000001`` and
+    turn an ordinary booking into a server error.
+    """
+    rng = random.Random(7)
+    for _ in range(3000):
+        outcomes = []
+        for index in range(rng.randint(2, 6)):
+            p_cnf = rng.uniform(0.9, 0.9999)
+            outcomes.append(
+                PassengerOutcome(
+                    passenger_id=f"p{index}",
+                    p_cnf=p_cnf,
+                    p_rac=0.0,
+                    p_wl=1.0 - p_cnf,
+                    p_cancelled=0.0,
+                    p_other=0.0,
+                    abstention_reason=None,
+                )
+            )
+        group = compute_group_outcomes(outcomes)
+        assert group is not None and group.p_at_least_k_cnf is not None
+        assert max(group.p_at_least_k_cnf.values()) <= 1.0
