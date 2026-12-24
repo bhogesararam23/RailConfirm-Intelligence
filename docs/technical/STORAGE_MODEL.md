@@ -1,6 +1,6 @@
 # Storage model
 
-Status: logical schema proposal, plus one implemented table. The tables below are still a
+Status: logical schema proposal, plus two implemented stores. The tables below are still a
 design; what exists in code today is described first.
 
 ## What exists today
@@ -31,6 +31,23 @@ the data is the user's own submission on their own machine, not provider-sourced
 whose terms are still under review. An explicit DELETE removes one kept report immediately;
 expiry hides it, and `purge_expired()` eventually clears it (ADR-0015, ADR-0040). The
 paragraph below still governs every other table.
+
+`backend/railconfirm/journal/store.py` implements the second store, `journal.sqlite3`, also
+created on demand and off by default (ADR-0054). It is a separate file because its rows are
+meant to change and a kept report is not:
+
+```
+journal_entries(
+  entry_id       TEXT PRIMARY KEY,   -- random, unrelated to the ticket
+  enrolled_at    TEXT NOT NULL,
+  expires_at     TEXT NOT NULL,      -- journey date + retention days (14 to 365)
+  schema_version INTEGER NOT NULL,
+  payload_json   TEXT NOT NULL       -- validated on every read
+)
+journal_counters(name TEXT PRIMARY KEY, value INTEGER NOT NULL)
+```
+
+The only counter is how many consented bookings left before they were collected.
 
 ## Design rules
 
